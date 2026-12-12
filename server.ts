@@ -1,0 +1,918 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { WebSocketServer, WebSocket } from 'ws';
+import { createServer as createViteServer } from 'vite';
+import type { AudioConnectionStatus } from './src/types';
+import { sawtnaStore } from './server/store';
+import { sanitizeGameForViewer } from './server/gameEngines';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+interface ClientUser {
+  uid: string;
+  displayName: string;
+  avatarUrl: string;
+  level: number;
+}
+
+interface RoomPeer {
+  ws: WebSocket;
+  user: ClientUser;
+  roomId: string | null;
+  audioStatus: AudioConnectionStatus;
+}
+
+const peersBySocket = new Map<WebSocket, RoomPeer>();
+const socketsByUid = new Map<string, Set<WebSocket>>();
+
+function getUidFromReq(req: Request): string {
+  const headerUid = String(req.headers['x-sawtna-uid'] || '').trim();
+  if (headerUid) return headerUid;
+  const queryUid = String(req.query.uid || '').trim();
+  return queryUid || 'guest_samar_user';
+}
+
+function broadcastAll(payload: unknown): void {
+  const data = JSON.stringify(payload);
+  for (const [ws] of peersBySocket.entries()) {
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(data);
+    }
+  }
+}
+
+function broadcastToRoom(roomId: string, payload: unknown, excludeSocket?: WebSocket): void {
+  const data = JSON.stringify(payload);
+  for (const [ws, peer] of peersBySocket.entries()) {
+    if (peer.roomId === roomId && ws !== excludeSocket && ws.readyState === WebSocket.OPEN) {
+      ws.send(data);
+    }
+  }
+}
+
+function sendToUid(uid: string, payload: unknown): void {
+  const sockets = socketsByUid.get(uid);
+  if (!sockets) return;
+  const data = JSON.stringify(payload);
+  for (const ws of sockets) {
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(data);
+    }
+  }
+}
+
+function broadcastGameRoomState(roomId: string, gameId: string): void {
+  for (const [ws, peer] of peersBySocket.entries()) {
+    if (peer.roomId === roomId && ws.readyState === WebSocket.OPEN) {
+      const sanitized = sawtnaStore.getGameForViewer(gameId, peer.user.uid);
+      if (sanitized) {
+        ws.send(JSON.stringify({ type: 'game:state', roomId, game: sanitized }));
+      }
+    }
+  }
+}
+
+function emitRoomState(roomId: string): void {
+  const room = sawtnaStore.getRoom(roomId);
+  if (!room) return;
+  broadcastToRoom(roomId, {
+    type: 'room:state',
+    roomId,
+    room,
+  });
+  broadcastAll({
+    type: 'room:summary',
+    room,
+  });
+}
+
+function leaveCurrentRoom(ws: WebSocket): void {
+  const peer = peersBySocket.get(ws);
+  if (!peer || !peer.roomId) return;
+  const roomId = peer.roomId;
+  const uid = peer.user.uid;
+  peer.roomId = null;
+  peer.audioStatus = 'disconnected';
+
+  // Only clean membership if this user has no other open socket in the same room
+  let hasAnotherSocketInRoom = false;
+  for (const [otherWs, otherPeer] of peersBySocket.entries()) {
+    if (otherWs !== ws && otherPeer.user.uid === uid && otherPeer.roomId === roomId) {
+      hasAnotherSocketInRoom = true;
+      break;
+    }
+  }
+  if (!hasAnotherSocketInRoom) {
+    const { room, leaveMessage } = sawtnaStore.leaveRoomMember(roomId, uid);
+    if (leaveMessage) {
+      broadcastToRoom(roomId, { type: 'chat:message', roomId, message: leaveMessage });
+    }
+    if (room) {
+      broadcastToRoom(roomId, { type: 'audio:peer-left', roomId, uid });
+      emitRoomState(roomId);
+    }
+  }
+}
+
+const ALLOWED_MEDIA_MIME: Record<string, { ext: string; maxBytes: number }> = {
+  'image/png': { ext: 'png', maxBytes: 5 * 1024 * 1024 },
+  'image/jpeg': { ext: 'jpg', maxBytes: 5 * 1024 * 1024 },
+  'image/jpg': { ext: 'jpg', maxBytes: 5 * 1024 * 1024 },
+  'image/webp': { ext: 'webp', maxBytes: 5 * 1024 * 1024 },
+  'image/gif': { ext: 'gif', maxBytes: 5 * 1024 * 1024 },
+  'video/mp4': { ext: 'mp4', maxBytes: 25 * 1024 * 1024 },
+  'video/webm': { ext: 'webm', maxBytes: 25 * 1024 * 1024 },
+  'video/quicktime': { ext: 'mov', maxBytes: 25 * 1024 * 1024 },
+};
+
+function matchesMediaMagicBytes(ext: string, buf: Buffer): boolean {
+  if (buf.length < 12) return false;
+  switch (ext) {
+    case 'png':
+      return buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+    case 'jpg':
+      return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+    case 'gif':
+      return buf.subarray(0, 4).toString('ascii') === 'GIF8';
+    case 'webp':
+      return (
+        buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        buf.subarray(8, 12).toString('ascii') === 'WEBP'
+      );
+    case 'webm':
+      return buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3;
+    case 'mp4':
+    case 'mov': {
+      const box = buf.subarray(4, 8).toString('ascii');
+      return ['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip'].includes(box);
+    }
+    default:
+      return false;
+  }
+}
+
+async function startServer(): Promise<void> {
+  const app = express();
+  const uploadsRoot = path.resolve(process.cwd(), '.data', 'uploads');
+  const giftUploadsDir = path.resolve(uploadsRoot, 'gifts');
+  fs.mkdirSync(giftUploadsDir, { recursive: true });
+  app.use('/uploads', express.static(uploadsRoot, { maxAge: '7d', index: false }));
+
+  app.use(express.json({ limit: '1mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, connectedPeers: peersBySocket.size });
+  });
+
+  app.post('/api/auth/session', (req: Request, res: Response) => {
+    try {
+      const { uid, displayName, handle, avatarUrl, email, bio } = req.body as Record<string, string>;
+      if (!uid) {
+        res.status(400).json({ ok: false, error: 'UID مطلوب.' });
+        return;
+      }
+      const user = sawtnaStore.identifyOrSyncUser({ uid, displayName, handle, avatarUrl, email, bio });
+      res.json({ ok: true, user });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'تعذر تسجيل الجلسة' });
+    }
+  });
+
+  app.get('/api/bootstrap', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const data = sawtnaStore.getBootstrap(uid);
+    res.json({ ok: true, ...data });
+  });
+
+  app.patch('/api/profile', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const { displayName, bio } = req.body as { displayName?: string; bio?: string };
+    const result = sawtnaStore.updateUserProfile(uid, displayName || '', bio || '');
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.post('/api/rooms', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const result = sawtnaStore.createRoom(uid, req.body);
+    if (!result.ok || !result.room) {
+      res.status(400).json(result);
+      return;
+    }
+    broadcastAll({ type: 'room:created', room: result.room });
+    res.json(result);
+  });
+
+  app.post('/api/rooms/:id/verify-password', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const { password } = req.body as { password?: string };
+    const check = sawtnaStore.verifyRoomEntry(req.params.id, uid, password);
+    if (!check.ok) {
+      res.status(check.needsPassword ? 401 : 403).json(check);
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  app.patch('/api/rooms/:id', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const result = sawtnaStore.updateRoomSettings(req.params.id, uid, req.body);
+    if (!result.ok || !result.room) {
+      res.status(403).json(result);
+      return;
+    }
+    if (result.systemMessage) {
+      broadcastToRoom(req.params.id, {
+        type: 'chat:message',
+        roomId: req.params.id,
+        message: result.systemMessage,
+      });
+    }
+    emitRoomState(req.params.id);
+    res.json(result);
+  });
+
+  app.delete('/api/rooms/:id', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const roomId = req.params.id;
+    const result = sawtnaStore.deleteRoom(roomId, uid);
+    if (!result.ok) {
+      res.status(403).json(result);
+      return;
+    }
+    broadcastAll({ type: 'room:deleted', roomId });
+    res.json(result);
+  });
+
+  app.post('/api/rooms/:id/mic-requests', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const result = sawtnaStore.requestMic(req.params.id, uid);
+    if (!result.ok || !result.room) {
+      res.status(400).json(result);
+      return;
+    }
+    emitRoomState(req.params.id);
+    res.json(result);
+  });
+
+  app.post('/api/rooms/:id/mic-requests/:reqId', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const decision = req.body?.decision === 'accepted' ? 'accepted' : 'rejected';
+    const result = sawtnaStore.decideMicRequest(req.params.id, uid, req.params.reqId, decision);
+    if (!result.ok || !result.room) {
+      res.status(403).json(result);
+      return;
+    }
+    if (result.notification) {
+      sendToUid(result.notification.recipientUid, {
+        type: 'notification:new',
+        notification: result.notification,
+      });
+    }
+    emitRoomState(req.params.id);
+    res.json(result);
+  });
+
+  app.post('/api/rooms/:id/moderation', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const result = sawtnaStore.moderateMember(req.params.id, uid, req.body);
+    if (!result.ok || !result.room) {
+      res.status(403).json(result);
+      return;
+    }
+    if (result.kickedUid) {
+      sendToUid(result.kickedUid, {
+        type: 'room:kicked',
+        roomId: req.params.id,
+        reason: req.body?.action === 'ban' ? 'تم حظرك من دخول هذه الغرفة' : 'تم إخراجك من الغرفة بواسطة الإدارة',
+      });
+    }
+    if (result.notification) {
+      sendToUid(result.notification.recipientUid, {
+        type: 'notification:new',
+        notification: result.notification,
+      });
+    }
+    emitRoomState(req.params.id);
+    res.json(result);
+  });
+
+  app.delete('/api/rooms/:id/messages/:msgId', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const result = sawtnaStore.deleteMessage(req.params.id, req.params.msgId, uid);
+    if (!result.ok) {
+      res.status(403).json(result);
+      return;
+    }
+    broadcastToRoom(req.params.id, {
+      type: 'chat:deleted',
+      roomId: req.params.id,
+      messageId: req.params.msgId,
+    });
+    res.json(result);
+  });
+
+  app.post('/api/gifts/send', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const { roomId, giftId, recipientUid, quantity, idempotencyKey } = req.body as {
+      roomId: string;
+      giftId: string;
+      recipientUid: string;
+      quantity: number;
+      idempotencyKey?: string;
+    };
+    const result = sawtnaStore.sendGift({
+      senderUid: uid,
+      roomId,
+      giftId,
+      recipientUid,
+      quantity: Number(quantity || 1),
+      idempotencyKey,
+    });
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    for (const ev of result.events ?? []) {
+      broadcastToRoom(roomId, { type: 'gift:received', roomId, giftEvent: ev });
+    }
+    for (const msg of result.messages ?? []) {
+      broadcastToRoom(roomId, { type: 'chat:message', roomId, message: msg });
+    }
+    for (const notif of result.notifications ?? []) {
+      sendToUid(notif.recipientUid, { type: 'notification:new', notification: notif });
+    }
+    for (const creditedUser of result.creditedUsers ?? []) {
+      sendToUid(creditedUser.uid, { type: 'user:updated', user: creditedUser });
+    }
+    emitRoomState(roomId);
+    res.json(result);
+  });
+
+  app.post('/api/wallet/daily-reward', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const result = sawtnaStore.claimDailyReward(uid);
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.post('/api/themes/purchase', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const { themeId, roomId } = req.body as { themeId: string; roomId?: string };
+    const result = sawtnaStore.purchaseTheme(uid, themeId, roomId);
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    if (roomId && result.room) {
+      emitRoomState(roomId);
+    }
+    res.json(result);
+  });
+
+  app.post('/api/vip/purchase', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const { packageId } = req.body as { packageId: string };
+    const result = sawtnaStore.purchaseVip(uid, packageId);
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.post('/api/notifications/read', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const notifications = sawtnaStore.markNotificationsRead(uid, req.body?.notifId);
+    res.json({ ok: true, notifications });
+  });
+
+  app.post('/api/friends/request', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const result = sawtnaStore.sendFriendRequest(uid, String(req.body?.recipientUid || ''));
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    if (result.notification) {
+      sendToUid(result.notification.recipientUid, {
+        type: 'notification:new',
+        notification: result.notification,
+      });
+    }
+    res.json(result);
+  });
+
+  app.post('/api/friends/respond', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const { friendshipId, decision } = req.body as {
+      friendshipId: string;
+      decision: 'accepted' | 'declined';
+    };
+    const result = sawtnaStore.respondFriendRequest(friendshipId, uid, decision);
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.post('/api/direct-messages', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const { friendUid, text, inviteRoomId } = req.body as {
+      friendUid: string;
+      text: string;
+      inviteRoomId?: string;
+    };
+    const result = sawtnaStore.sendDirectMessage(uid, friendUid, text, inviteRoomId);
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    if (result.notification) {
+      sendToUid(friendUid, { type: 'notification:new', notification: result.notification });
+    }
+    if (result.message) {
+      sendToUid(friendUid, { type: 'dm:new', message: result.message });
+    }
+    res.json(result);
+  });
+
+  app.post('/api/reports', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const result = sawtnaStore.submitReport(uid, req.body);
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  /* ==================== GAMES REST ROUTES ==================== */
+
+  app.post('/api/rooms/:id/games', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const result = sawtnaStore.createGame(req.params.id, uid, req.body?.gameType);
+    if (!result.ok || !result.game) {
+      res.status(400).json(result);
+      return;
+    }
+    broadcastGameRoomState(req.params.id, result.game.id);
+    const msgs = sawtnaStore.getBootstrap(uid).messagesByRoom[req.params.id] ?? [];
+    const lastMsg = msgs[msgs.length - 1];
+    if (lastMsg) broadcastToRoom(req.params.id, { type: 'chat:message', roomId: req.params.id, message: lastMsg });
+    res.json({ ok: true, game: sanitizeGameForViewer(result.game, uid) });
+  });
+
+  app.post('/api/games/:gameId/join', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const result = sawtnaStore.joinGame(req.params.gameId, uid);
+    if (!result.ok || !result.game) {
+      res.status(400).json(result);
+      return;
+    }
+    broadcastGameRoomState(result.game.roomId, result.game.id);
+    res.json({ ok: true, game: sanitizeGameForViewer(result.game, uid) });
+  });
+
+  app.post('/api/games/:gameId/start', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const result = sawtnaStore.startGame(req.params.gameId, uid);
+    if (!result.ok || !result.game) {
+      res.status(400).json(result);
+      return;
+    }
+    broadcastGameRoomState(result.game.roomId, result.game.id);
+    res.json({ ok: true, game: sanitizeGameForViewer(result.game, uid) });
+  });
+
+  app.post('/api/games/:gameId/action', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const result = sawtnaStore.performGameAction(req.params.gameId, uid, req.body || {});
+    if (!result.ok || !result.game) {
+      res.status(400).json(result);
+      return;
+    }
+    broadcastGameRoomState(result.game.roomId, result.game.id);
+    if (result.game.status === 'finished') {
+      emitRoomState(result.game.roomId);
+    }
+    res.json({ ok: true, game: sanitizeGameForViewer(result.game, uid) });
+  });
+
+  app.delete('/api/games/:gameId', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const result = sawtnaStore.closeGame(req.params.gameId, uid);
+    if (!result.ok || !result.roomId) {
+      res.status(403).json(result);
+      return;
+    }
+    broadcastToRoom(result.roomId, { type: 'game:closed', roomId: result.roomId, gameId: req.params.gameId });
+    res.json({ ok: true });
+  });
+
+  /* ==================== ADMIN DASHBOARD REST ROUTES ==================== */
+
+  app.get('/api/admin/security-status', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const status = sawtnaStore.getAdminSecurityStatus(uid);
+    if (!status.isAdmin) {
+      res.status(403).json({ ok: false, error: 'صلاحيات الإدارة مطلوبة.' });
+      return;
+    }
+    const token = String(req.headers['x-admin-token'] || '');
+    const unlocked = sawtnaStore.verifyAdminToken(uid, token);
+    res.json({ ok: true, ...status, unlocked });
+  });
+
+  app.post('/api/admin/security/setup', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const pin = String(req.body?.pin || '');
+    const result = sawtnaStore.setupAdminPin(uid, pin);
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.post('/api/admin/security/verify', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const pin = String(req.body?.pin || '');
+    const result = sawtnaStore.verifyAdminPin(uid, pin);
+    if (!result.ok) {
+      res.status(result.status || 401).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.get('/api/admin/dashboard', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    if (!sawtnaStore.isAppAdmin(uid)) {
+      res.status(403).json({ ok: false, error: 'صلاحيات الإدارة مطلوبة.' });
+      return;
+    }
+    const token = String(req.headers['x-admin-token'] || '');
+    if (!sawtnaStore.verifyAdminToken(uid, token)) {
+      res.status(401).json({
+        ok: false,
+        needsAdminPin: true,
+        error: 'يلزم تأكيد رمز أمان الإدارة لفتح لوحة التحكم.',
+      });
+      return;
+    }
+    const dash = sawtnaStore.getAdminDashboard(uid);
+    if (!dash) {
+      res.status(403).json({ ok: false, error: 'صلاحيات الإدارة مطلوبة.' });
+      return;
+    }
+    res.json({ ok: true, ...dash });
+  });
+
+  app.post('/api/admin/action', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    if (!sawtnaStore.isAppAdmin(uid)) {
+      res.status(403).json({ ok: false, error: 'صلاحيات الإدارة مطلوبة.' });
+      return;
+    }
+    const token = String(req.headers['x-admin-token'] || '');
+    if (!sawtnaStore.verifyAdminToken(uid, token)) {
+      res.status(401).json({
+        ok: false,
+        needsAdminPin: true,
+        error: 'انتهت صلاحية جلسة الأمان الإدارية. يرجى إدخال رمز الأمان مجدداً.',
+      });
+      return;
+    }
+    const result = sawtnaStore.executeAdminAction(uid, req.body || {});
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    const dash = sawtnaStore.getAdminDashboard(uid);
+    if (req.body?.action === 'delete_room' && req.body?.targetId) {
+      broadcastAll({ type: 'room:deleted', roomId: req.body.targetId });
+    } else if (result.updatedRoom) {
+      emitRoomState(result.updatedRoom.id);
+    } else if (
+      (req.body?.action === 'close_room' || req.body?.action === 'feature_room') &&
+      req.body?.targetId
+    ) {
+      emitRoomState(req.body.targetId);
+    }
+    if (result.kickedUser) {
+      sendToUid(result.kickedUser.uid, {
+        type: 'room:kicked',
+        roomId: result.kickedUser.roomId,
+        reason: result.kickedUser.reason,
+      });
+      emitRoomState(result.kickedUser.roomId);
+    }
+    if (result.updatedUser) {
+      sendToUid(result.updatedUser.uid, { type: 'user:updated', user: result.updatedUser });
+    }
+    if (result.catalogUpdated) {
+      broadcastAll({
+        type: 'catalog:updated',
+        giftCatalog: sawtnaStore.getBootstrap(uid).giftCatalog,
+      });
+    }
+    res.json({ ok: true, dashboard: dash });
+  });
+
+  const requireVerifiedAdmin = (req: Request, res: Response, next: NextFunction) => {
+    const uid = getUidFromReq(req);
+    if (!sawtnaStore.isAppAdmin(uid)) {
+      res.status(403).json({ ok: false, error: 'صلاحيات الإدارة مطلوبة.' });
+      return;
+    }
+    const token = String(req.headers['x-admin-token'] || '');
+    if (!sawtnaStore.verifyAdminToken(uid, token)) {
+      res.status(401).json({
+        ok: false,
+        needsAdminPin: true,
+        error: 'انتهت صلاحية جلسة الأمان الإدارية. يرجى إدخال رمز الأمان مجدداً.',
+      });
+      return;
+    }
+    next();
+  };
+
+  app.post(
+    '/api/admin/upload-media',
+    requireVerifiedAdmin,
+    express.raw({ type: '*/*', limit: '26mb' }),
+    (req: Request, res: Response) => {
+      const contentType = String(req.headers['content-type'] || '')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      const spec = ALLOWED_MEDIA_MIME[contentType];
+      if (!spec) {
+        res.status(415).json({
+          ok: false,
+          error: 'نوع الملف غير مدعوم. يُسمح بصور PNG/JPG/WebP/GIF أو فيديو MP4/WebM/MOV فقط.',
+        });
+        return;
+      }
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).json({ ok: false, error: 'لم يتم استلام بيانات الملف.' });
+        return;
+      }
+      if (req.body.length > spec.maxBytes) {
+        const maxMb = Math.round(spec.maxBytes / (1024 * 1024));
+        res.status(413).json({
+          ok: false,
+          error: `حجم الملف يتجاوز الحد المسموح (${maxMb} ميجابايت).`,
+        });
+        return;
+      }
+      if (!matchesMediaMagicBytes(spec.ext, req.body)) {
+        res.status(400).json({ ok: false, error: 'محتوى الملف لا يطابق الصيغة المحددة.' });
+        return;
+      }
+
+      const filename = `gift_${Date.now()}_${randomUUID().slice(0, 8)}.${spec.ext}`;
+      const destPath = path.resolve(giftUploadsDir, filename);
+      if (!destPath.startsWith(giftUploadsDir + path.sep)) {
+        res.status(400).json({ ok: false, error: 'مسار الحفظ غير صالح.' });
+        return;
+      }
+      fs.writeFileSync(destPath, req.body);
+      res.json({ ok: true, url: `/uploads/gifts/${filename}` });
+    }
+  );
+
+  /* ==================== WEBSOCKET REAL-TIME + WEBRTC SIGNALING ==================== */
+
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ server, path: '/ws' });
+
+  wss.on('connection', (ws: WebSocket) => {
+    ws.on('message', (raw) => {
+      try {
+        const msg = JSON.parse(String(raw)) as Record<string, unknown>;
+        const eventType = String(msg.type || '');
+
+        if (eventType === 'auth:identify') {
+          const user = msg.user as ClientUser | undefined;
+          if (!user?.uid) return;
+          sawtnaStore.identifyOrSyncUser({
+            uid: user.uid,
+            displayName: user.displayName,
+            avatarUrl: user.avatarUrl,
+          });
+          const existingPeer = peersBySocket.get(ws);
+          if (existingPeer) {
+            existingPeer.user = user;
+          } else {
+            peersBySocket.set(ws, { ws, user, roomId: null, audioStatus: 'disconnected' });
+          }
+          if (!socketsByUid.has(user.uid)) {
+            socketsByUid.set(user.uid, new Set());
+          }
+          socketsByUid.get(user.uid)!.add(ws);
+          return;
+        }
+
+        const peer = peersBySocket.get(ws);
+        if (!peer) return;
+
+        if (eventType === 'room:join') {
+          const roomId = String(msg.roomId || '');
+          if (!roomId) return;
+          if (peer.roomId && peer.roomId !== roomId) {
+            leaveCurrentRoom(ws);
+          }
+          const res = sawtnaStore.joinRoomMember(roomId, peer.user.uid);
+          if (!res.ok || !res.room) {
+            ws.send(JSON.stringify({ type: 'room:error', roomId, error: res.error }));
+            return;
+          }
+          peer.roomId = roomId;
+          peer.audioStatus = 'disconnected';
+          ws.send(JSON.stringify({ type: 'room:state', roomId, room: res.room }));
+          const activeGame = sawtnaStore.getActiveGameForRoomViewer(roomId, peer.user.uid);
+          if (activeGame) {
+            ws.send(JSON.stringify({ type: 'game:state', roomId, game: activeGame }));
+          } else {
+            ws.send(JSON.stringify({ type: 'game:closed', roomId }));
+          }
+          if (res.joinMessage) {
+            broadcastToRoom(roomId, { type: 'chat:message', roomId, message: res.joinMessage });
+          }
+          emitRoomState(roomId);
+          return;
+        }
+
+        if (eventType === 'room:leave') {
+          leaveCurrentRoom(ws);
+          return;
+        }
+
+        if (eventType === 'audio:status') {
+          const roomId = String(msg.roomId || peer.roomId || '');
+          const audioStatus = String(msg.audioStatus || 'disconnected') as AudioConnectionStatus;
+          if (!roomId) return;
+          peer.audioStatus = audioStatus;
+          sawtnaStore.updateAudioStatus(roomId, peer.user.uid, audioStatus);
+
+          if (audioStatus === 'connected') {
+            const activeAudioUids: string[] = [];
+            for (const [otherWs, otherPeer] of peersBySocket.entries()) {
+              if (
+                otherWs !== ws &&
+                otherPeer.roomId === roomId &&
+                otherPeer.audioStatus === 'connected'
+              ) {
+                activeAudioUids.push(otherPeer.user.uid);
+                otherWs.send(
+                  JSON.stringify({
+                    type: 'audio:peer-joined',
+                    roomId,
+                    uid: peer.user.uid,
+                  })
+                );
+              }
+            }
+            ws.send(
+              JSON.stringify({
+                type: 'audio:peers-list',
+                roomId,
+                peerUids: activeAudioUids,
+              })
+            );
+          } else if (audioStatus === 'disconnected') {
+            broadcastToRoom(roomId, { type: 'audio:peer-left', roomId, uid: peer.user.uid }, ws);
+          }
+          emitRoomState(roomId);
+          return;
+        }
+
+        if (eventType === 'seat:update') {
+          const roomId = String(msg.roomId || peer.roomId || '');
+          if (!roomId) return;
+          const res = sawtnaStore.handleSeatAction(roomId, peer.user.uid, {
+            action: String(msg.action || '') as
+              | 'claim'
+              | 'leave'
+              | 'mute'
+              | 'speaking'
+              | 'lock'
+              | 'lock_all_empty'
+              | 'unlock_all'
+              | 'mod_mute'
+              | 'demote',
+            seatIndex: msg.seatIndex !== undefined ? Number(msg.seatIndex) : undefined,
+            targetUid: msg.targetUid ? String(msg.targetUid) : undefined,
+            isMuted: msg.isMuted !== undefined ? Boolean(msg.isMuted) : undefined,
+            isLocked: msg.isLocked !== undefined ? Boolean(msg.isLocked) : undefined,
+            isSpeaking: msg.isSpeaking !== undefined ? Boolean(msg.isSpeaking) : undefined,
+          });
+          if (!res.ok) {
+            ws.send(JSON.stringify({ type: 'room:error', roomId, error: res.error }));
+            return;
+          }
+          emitRoomState(roomId);
+          return;
+        }
+
+        if (eventType === 'chat:send') {
+          const roomId = String(msg.roomId || peer.roomId || '');
+          const text = String(msg.text || '').trim().slice(0, 400);
+          if (!roomId || !text) return;
+          const saved = sawtnaStore.appendRoomMessage(roomId, {
+            id: msg.id ? String(msg.id) : undefined,
+            senderId: peer.user.uid,
+            senderName: peer.user.displayName,
+            senderAvatar: peer.user.avatarUrl,
+            text,
+            type: 'chat',
+            replyTo: msg.replyTo as never,
+          });
+          broadcastToRoom(roomId, {
+            type: 'chat:message',
+            roomId,
+            message: saved,
+          });
+          emitRoomState(roomId);
+          return;
+        }
+
+        if (eventType === 'webrtc:signal') {
+          const targetUid = String(msg.targetUid || '');
+          if (!targetUid) return;
+          sendToUid(targetUid, {
+            type: 'webrtc:signal',
+            fromUid: peer.user.uid,
+            roomId: peer.roomId,
+            signal: msg.signal,
+          });
+          return;
+        }
+
+        if (eventType === 'friend:invite') {
+          const targetUid = String(msg.targetUid || '');
+          if (!targetUid) return;
+          sendToUid(targetUid, {
+            type: 'friend:invite',
+            fromUid: peer.user.uid,
+            fromName: peer.user.displayName,
+            roomId: msg.roomId,
+            roomTitle: msg.roomTitle,
+          });
+        }
+      } catch {
+        // Ignore malformed socket frames
+      }
+    });
+
+    ws.on('close', () => {
+      const peer = peersBySocket.get(ws);
+      if (peer) {
+        leaveCurrentRoom(ws);
+        const set = socketsByUid.get(peer.user.uid);
+        if (set) {
+          set.delete(ws);
+          if (set.size === 0) {
+            socketsByUid.delete(peer.user.uid);
+          }
+        }
+        peersBySocket.delete(ws);
+      }
+    });
+  });
+
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  const PORT = 3000;
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`Sawtna Voice Server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();
