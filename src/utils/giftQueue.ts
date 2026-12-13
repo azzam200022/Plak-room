@@ -64,21 +64,22 @@ export function enqueueGiftEvent(
   now = Date.now()
 ): { state: GiftQueueState; mode: 'combo_banner' | 'cinematic_vip'; comboMerged: boolean } {
   const cfg = resolveGiftConfig(event.gift, event.quantity);
+  const isPreview = event.id.startsWith('preview_');
 
-  if (cfg.displayMode === 'cinematic_vip') {
+  if (cfg.displayMode === 'cinematic_vip' || isPreview) {
     const vipItem: ActiveVipShowcase = {
       event,
       priority: cfg.priority,
       motionType: cfg.motionType,
-      durationMs: cfg.durationMs,
+      durationMs: isPreview && cfg.displayMode !== 'cinematic_vip' ? 4200 : cfg.durationMs,
       soundEffect: cfg.soundEffect,
       soundPeakDelayMs: cfg.soundPeakDelayMs,
       videoUrl: cfg.videoUrl,
       startedAt: now,
-      expiresAt: now + cfg.durationMs,
+      expiresAt: now + (isPreview && cfg.displayMode !== 'cinematic_vip' ? 4200 : cfg.durationMs),
     };
 
-    if (!state.activeVip) {
+    if (isPreview || !state.activeVip) {
       return {
         mode: 'cinematic_vip',
         comboMerged: false,

@@ -398,7 +398,7 @@ export function VoiceRoomStage({
       </div>
 
       {/* Fixed Top Room Header */}
-      <header className="relative z-10 shrink-0 px-3 pt-2.5 pb-1.5">
+      <header className="relative z-[40] shrink-0 px-3 pt-2.5 pb-1.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <button
@@ -558,7 +558,7 @@ export function VoiceRoomStage({
       <section
         aria-label="منصة المتحدثين"
         data-testid="isolated-mics-stage"
-        className="relative z-10 shrink-0 px-3 pt-1 pb-2"
+        className="relative z-[40] shrink-0 px-3 pt-1 pb-2"
       >
         <div className="mb-1.5 flex items-center justify-between gap-2 px-1 text-[10px] text-slate-300/85">
           <div className="flex items-center gap-1.5 min-w-0">

@@ -91,7 +91,7 @@ service cloud.firestore {
 
     function isValidRoom(data) {
       return data.keys().hasAll(['title', 'category', 'hostId', 'hostName', 'maxSeats', 'status', 'listenerCount', 'giftCoinsTotal', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['roomNumber', 'title', 'category', 'description', 'coverImage', 'backgroundId', 'announcement', 'privacy', 'hasPassword', 'language', 'isFeatured', 'hostId', 'hostName', 'maxSeats', 'status', 'listenerCount', 'giftCoinsTotal', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['roomNumber', 'title', 'category', 'description', 'coverImage', 'backgroundId', 'announcement', 'privacy', 'hasPassword', 'language', 'isFeatured', 'isLiveBroadcast', 'hostId', 'hostName', 'hostAvatar', 'maxSeats', 'roomLevel', 'roomXp', 'maxListeners', 'micAccessMode', 'isPermanent', 'status', 'listenerCount', 'giftCoinsTotal', 'createdAt', 'updatedAt'])
         && (!('roomNumber' in data) || (data.roomNumber is number && data.roomNumber >= 1000 && data.roomNumber <= 9999999))
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 80
         && data.category is string && data.category.size() >= 1 && data.category.size() <= 40
@@ -103,9 +103,16 @@ service cloud.firestore {
         && (!('hasPassword' in data) || data.hasPassword is bool)
         && (!('language' in data) || data.language in ['ar', 'en', 'mixed'])
         && (!('isFeatured' in data) || data.isFeatured is bool)
+        && (!('isLiveBroadcast' in data) || data.isLiveBroadcast is bool)
         && isValidId(data.hostId)
         && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 50
-        && data.maxSeats is number && data.maxSeats >= 4 && data.maxSeats <= 16
+        && (!('hostAvatar' in data) || (data.hostAvatar is string && data.hostAvatar.size() <= 500))
+        && data.maxSeats is number && data.maxSeats >= 4 && data.maxSeats <= 24
+        && (!('roomLevel' in data) || (data.roomLevel is number && data.roomLevel >= 1 && data.roomLevel <= 30))
+        && (!('roomXp' in data) || (data.roomXp is number && data.roomXp >= 0 && data.roomXp <= 100000000))
+        && (!('maxListeners' in data) || (data.maxListeners is number && data.maxListeners >= 1 && data.maxListeners <= 10000))
+        && (!('micAccessMode' in data) || data.micAccessMode in ['open', 'request_only'])
+        && (!('isPermanent' in data) || data.isPermanent is bool)
         && data.status in ['live', 'ended']
         && data.listenerCount is number && data.listenerCount >= 0 && data.listenerCount <= 100000
         && data.giftCoinsTotal is number && data.giftCoinsTotal >= 0
@@ -116,7 +123,7 @@ service cloud.firestore {
     function isValidSeat(data) {
       return data.keys().hasAll(['seatIndex', 'occupiedByUid', 'displayName', 'isMuted', 'isLocked', 'updatedAt'])
         && data.keys().hasOnly(['seatIndex', 'occupiedByUid', 'displayName', 'avatarUrl', 'isMuted', 'isLocked', 'isHost', 'updatedAt'])
-        && data.seatIndex is number && data.seatIndex >= 0 && data.seatIndex <= 15
+        && data.seatIndex is number && data.seatIndex >= 0 && data.seatIndex <= 23
         && data.occupiedByUid is string && data.occupiedByUid.size() <= 128
         && data.displayName is string && data.displayName.size() <= 50
         && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500))
@@ -240,6 +247,49 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidGiftCatalogItem(data) {
+      return data.keys().hasAll(['id', 'name', 'price', 'tier', 'accentHex', 'enabled', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'subtitle', 'price', 'tier', 'accentHex', 'displayMode', 'motionType', 'durationMs', 'soundEffect', 'soundPeakDelayMs', 'priority', 'imageUrl', 'videoUrl', 'enabled', 'isCustom', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 120))
+        && data.price is number && data.price >= 1 && data.price <= 10000000
+        && data.tier in ['classic', 'featured', 'royal', 'medium', 'gold', 'diamond', 'luxury', 'signature', '3d', 'vip']
+        && data.accentHex is string && data.accentHex.size() >= 4 && data.accentHex.size() <= 16
+        && (!('displayMode' in data) || data.displayMode in ['combo_banner', 'cinematic_vip'])
+        && (!('motionType' in data) || data.motionType in ['float_ribbon', 'orbit_pulse', 'soar_arc', 'royal_descend'])
+        && (!('durationMs' in data) || (data.durationMs is number && data.durationMs >= 500 && data.durationMs <= 60000))
+        && (!('soundEffect' in data) || data.soundEffect in ['soft_chime', 'oud_pluck', 'sparkle_fanfare', 'royal_horn', 'engine_whoosh'])
+        && (!('soundPeakDelayMs' in data) || (data.soundPeakDelayMs is number && data.soundPeakDelayMs >= 0 && data.soundPeakDelayMs <= 10000))
+        && (!('priority' in data) || (data.priority is number && data.priority >= 0 && data.priority <= 1000))
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 600))
+        && (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() <= 600))
+        && data.enabled is bool
+        && (!('isCustom' in data) || data.isCustom is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGiftMediaMeta(data) {
+      return data.keys().hasAll(['mediaId', 'originalUrl', 'mimeType', 'totalChunks', 'sizeBytes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['mediaId', 'originalUrl', 'mimeType', 'totalChunks', 'sizeBytes', 'createdAt', 'updatedAt'])
+        && isValidId(data.mediaId)
+        && data.originalUrl is string && data.originalUrl.size() >= 1 && data.originalUrl.size() <= 300
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 64
+        && data.totalChunks is number && data.totalChunks >= 1 && data.totalChunks <= 60
+        && data.sizeBytes is number && data.sizeBytes >= 1 && data.sizeBytes <= 27262976
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGiftMediaChunk(data) {
+      return data.keys().hasAll(['index', 'data', 'createdAt'])
+        && data.keys().hasOnly(['index', 'data', 'createdAt'])
+        && data.index is number && data.index >= 0 && data.index <= 60
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 800000
+        && data.createdAt is timestamp;
+    }
+
     // Connection test doc
     match /test/connection {
       allow get: if true;
@@ -325,8 +375,8 @@ service cloud.firestore {
 
     // Voice Rooms
     match /rooms/{roomId} {
-      allow get: if isValidId(roomId) && isSignedIn();
-      allow list: if isSignedIn() && resource.data.status in ['live', 'ended'];
+      allow get: if isValidId(roomId) && existing().status in ['live', 'ended'];
+      allow list: if resource.data.status in ['live', 'ended'];
       allow create: if isValidId(roomId)
         && isVerifiedUser()
         && isValidRoom(incoming())
@@ -341,9 +391,10 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
+          (existing().status == 'ended' && existing().hostId == request.auth.uid && incoming().status == 'live' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
           (existing().status != 'ended' && (
             // Action: Host edits room details, background, announcement, privacy, or transfers ownership / ends room
-            (existing().hostId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'description', 'coverImage', 'backgroundId', 'announcement', 'privacy', 'hasPassword', 'language', 'maxSeats', 'hostId', 'hostName', 'status', 'updatedAt'])) ||
+            (existing().hostId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'description', 'coverImage', 'backgroundId', 'announcement', 'privacy', 'hasPassword', 'language', 'isLiveBroadcast', 'micAccessMode', 'maxSeats', 'roomLevel', 'roomXp', 'maxListeners', 'hostId', 'hostName', 'hostAvatar', 'isPermanent', 'status', 'updatedAt'])) ||
             // Action: Listener count or gift coins update
             (incoming().hostId == existing().hostId && incoming().diff(existing()).affectedKeys().hasOnly(['listenerCount', 'giftCoinsTotal', 'updatedAt']))
           ))
@@ -352,9 +403,9 @@ service cloud.firestore {
 
       // Room Seats (Master Gate enforces parent room exists)
       match /seats/{seatId} {
-        allow get: if isValidId(roomId) && isValidId(seatId) && isSignedIn()
+        allow get: if isValidId(roomId) && isValidId(seatId)
           && exists(/databases/$(database)/documents/rooms/$(roomId));
-        allow list: if isSignedIn() && resource.data.seatIndex >= 0
+        allow list: if resource.data.seatIndex >= 0
           && exists(/databases/$(database)/documents/rooms/$(roomId));
         allow create: if isValidId(roomId) && isValidId(seatId)
           && isVerifiedUser()
@@ -578,6 +629,57 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['status', 'winnerUid', 'winnerName', 'updatedAt']));
       allow delete: if isAdmin();
+    }
+
+    // Gift Catalog (Admin-managed persistent catalog)
+    match /giftCatalog/{giftId} {
+      allow get: if isValidId(giftId) && existing().enabled in [true, false];
+      allow list: if resource.data.enabled in [true, false];
+      allow create: if isValidId(giftId)
+        && isAdmin()
+        && isValidGiftCatalogItem(incoming())
+        && incoming().id == giftId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(giftId)
+        && isAdmin()
+        && isValidGiftCatalogItem(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(giftId) && isAdmin();
+    }
+
+    // Persisted Gift Media Chunks (for uploaded video gifts)
+    match /giftMedia/{mediaId} {
+      allow get: if isValidId(mediaId) && existing().totalChunks >= 1;
+      allow list: if resource.data.totalChunks >= 1;
+      allow create: if isValidId(mediaId)
+        && isAdmin()
+        && isValidGiftMediaMeta(incoming())
+        && incoming().mediaId == mediaId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(mediaId)
+        && isAdmin()
+        && isValidGiftMediaMeta(incoming())
+        && incoming().mediaId == existing().mediaId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(mediaId) && isAdmin();
+
+      match /chunks/{chunkId} {
+        allow get: if isValidId(mediaId) && isValidId(chunkId)
+          && exists(/databases/$(database)/documents/giftMedia/$(mediaId));
+        allow list: if resource.data.index >= 0
+          && exists(/databases/$(database)/documents/giftMedia/$(mediaId));
+        allow create: if isValidId(mediaId) && isValidId(chunkId)
+          && isAdmin()
+          && isValidGiftMediaChunk(incoming())
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(mediaId) && isValidId(chunkId) && isAdmin();
+      }
     }
   }
 }

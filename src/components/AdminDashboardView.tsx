@@ -37,12 +37,31 @@ import { Avatar } from './Avatar';
 import { GiftSvg, GiftTierLabel } from './GiftArtwork';
 import { OwnerEmblem } from './OwnerEmblem';
 import { formatUserCoins, PRIMARY_OWNER_EMAIL } from '../utils/ownerPrivileges';
+import { auth } from '../firebase';
+import {
+  deleteFirestoreGift,
+  deleteFirestoreRoom,
+  deleteGiftMediaFromFirestore,
+  uploadGiftMediaToFirestore,
+  upsertFirestoreGift,
+  upsertFirestoreRoom,
+} from '../services/firestoreService';
+import {
+  deleteMediaBlobBackup,
+  markLocalGiftDeleted,
+  removeLocalPersistedRoom,
+  saveLocalPersistedCatalog,
+  saveLocalPersistedRoom,
+  saveMediaBlobBackup,
+} from '../services/localPersistenceBackup';
+import { isLocalGiftUploadUrl } from '../utils/persistenceSync';
 
 interface AdminDashboardViewProps {
   currentUser: UserProfile;
   adminToken: string;
   onAdminTokenChange: (token: string) => void;
   onRefreshBootstrap: () => Promise<void>;
+  onCatalogSynced?: (catalog: GiftItem[]) => void;
 }
 
 type AdminTab = 'stats' | 'users' | 'rooms' | 'gifts' | 'reports' | 'games';
@@ -67,6 +86,7 @@ export function AdminDashboardView({
   adminToken,
   onAdminTokenChange,
   onRefreshBootstrap,
+  onCatalogSynced,
 }: AdminDashboardViewProps) {
   const [tab, setTab] = useState<AdminTab>('stats');
   const [dash, setDash] = useState<AdminDashboardPayload | null>(null);
@@ -188,9 +208,81 @@ export function AdminDashboardView({
 
   const runAction = async (payload: Record<string, unknown>, successMsg: string) => {
     setError('');
+    const action = String(payload.action || '');
+    const targetId = typeof payload.targetId === 'string' ? payload.targetId : '';
+    const prevGift = targetId
+      ? dash?.giftCatalog.find((g) => g.id === targetId)
+      : undefined;
+
     try {
       const res = await executeAdminActionApi(currentUser.uid, adminToken, payload);
-      if (res.dashboard) setDash(res.dashboard);
+      if (res.dashboard) {
+        setDash(res.dashboard);
+
+        if (action === 'delete_gift' && targetId) {
+          markLocalGiftDeleted(targetId);
+          saveLocalPersistedCatalog(res.dashboard.giftCatalog, [targetId]);
+          onCatalogSynced?.(res.dashboard.giftCatalog.filter((g) => g.enabled !== false));
+          for (const mediaUrl of [prevGift?.imageUrl, prevGift?.videoUrl]) {
+            if (isLocalGiftUploadUrl(mediaUrl)) {
+              void deleteMediaBlobBackup(mediaUrl);
+              if (auth.currentUser?.emailVerified) {
+                void deleteGiftMediaFromFirestore(mediaUrl).catch((err) =>
+                  console.error('Firestore media cleanup failed:', err)
+                );
+              }
+            }
+          }
+          if (auth.currentUser?.emailVerified) {
+            void deleteFirestoreGift(targetId).catch((err) =>
+              console.error('Firestore gift delete failed:', err)
+            );
+          }
+        } else if (
+          action === 'add_gift' ||
+          action === 'update_gift' ||
+          action === 'toggle_gift'
+        ) {
+          saveLocalPersistedCatalog(res.dashboard.giftCatalog);
+          onCatalogSynced?.(res.dashboard.giftCatalog.filter((g) => g.enabled !== false));
+          if (auth.currentUser?.emailVerified) {
+            const targetGift =
+              action === 'add_gift'
+                ? res.dashboard.giftCatalog[res.dashboard.giftCatalog.length - 1]
+                : res.dashboard.giftCatalog.find((g) => g.id === targetId);
+            if (targetGift) {
+              void upsertFirestoreGift(targetGift).catch((err) =>
+                console.error('Firestore gift upsert failed:', err)
+              );
+            }
+          }
+        } else if (action === 'delete_room' && targetId) {
+          removeLocalPersistedRoom(targetId);
+          if (auth.currentUser?.emailVerified) {
+            void deleteFirestoreRoom(targetId).catch((err) =>
+              console.error('Firestore room delete failed:', err)
+            );
+          }
+        } else if (
+          targetId &&
+          (action === 'feature_room' ||
+            action === 'close_room' ||
+            action === 'open_room' ||
+            action === 'set_room_level' ||
+            action === 'transfer_room_owner' ||
+            action === 'resolve_report')
+        ) {
+          const updatedRoom = res.dashboard.rooms.find((r) => r.id === targetId);
+          if (updatedRoom) {
+            saveLocalPersistedRoom(updatedRoom);
+            if (auth.currentUser?.emailVerified) {
+              void upsertFirestoreRoom(updatedRoom).catch((err) =>
+                console.error('Firestore room sync failed:', err)
+              );
+            }
+          }
+        }
+      }
       setNotice(successMsg);
       await onRefreshBootstrap();
       window.setTimeout(() => setNotice(''), 3000);
@@ -220,9 +312,19 @@ export function AdminDashboardView({
     setError('');
     setUploadingMediaTarget(targetKey);
     try {
-      const res = await uploadAdminMediaApi(currentUser.uid, adminToken, file);
+      const [res, bytes] = await Promise.all([
+        uploadAdminMediaApi(currentUser.uid, adminToken, file),
+        file.arrayBuffer(),
+      ]);
+      const mimeType = file.type || 'application/octet-stream';
+      await saveMediaBlobBackup(res.url, mimeType, bytes);
+      if (auth.currentUser?.emailVerified) {
+        void uploadGiftMediaToFirestore(res.url, mimeType, bytes).catch((err) =>
+          console.error('Firestore media backup failed:', err)
+        );
+      }
       onUrl(res.url);
-      setNotice('تم رفع الملف بنجاح');
+      setNotice('تم رفع وحفظ الملف بنجاح');
       window.setTimeout(() => setNotice(''), 2500);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'تعذر رفع الملف.';
@@ -1026,7 +1128,7 @@ export function AdminDashboardView({
                     giftId="custom_preview"
                     imageUrl={newGiftImageUrl}
                     alt={newGiftName || 'معاينة'}
-                    className="h-9 w-9 shrink-0 rounded-lg border border-white/15 bg-black/40 p-0.5"
+                    className="h-10 max-w-[72px] w-auto shrink-0 bg-black/40 p-0.5"
                   />
                 )}
               </div>
@@ -1119,7 +1221,7 @@ export function AdminDashboardView({
                       giftId={g.id}
                       imageUrl={g.imageUrl}
                       alt={g.name}
-                      className="h-10 w-10 shrink-0 rounded-xl bg-white/[0.04] p-0.5"
+                      className={g.imageUrl ? 'h-10 max-w-[68px] w-auto shrink-0' : 'h-10 w-10 shrink-0 rounded-xl bg-white/[0.04] p-0.5'}
                     />
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">

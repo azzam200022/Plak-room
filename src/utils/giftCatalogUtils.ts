@@ -15,7 +15,7 @@ export const GIFT_SECTIONS: GiftSectionDef[] = [
   { id: 'royal', label: 'ملكية', minPrice: 1500, maxPrice: null },
 ];
 
-export const GIFTS_PER_HORIZONTAL_PAGE = 10; // 5 top + 5 bottom
+export const GIFTS_PER_HORIZONTAL_PAGE = 8; // 4 top + 4 bottom
 export const GIFT_SHARE_PERCENT = 33;
 
 /**
@@ -42,7 +42,7 @@ export function filterGiftsBySection(
 }
 
 /**
- * تقسيم الهدايا إلى صفحات أفقية بحيث تحتوي كل صفحة على 10 هدايا كحد أقصى (5 في الأعلى + 5 في الأسفل)
+ * تقسيم الهدايا إلى صفحات أفقية بحيث تحتوي كل صفحة على 8 هدايا كحد أقصى (4 في الأعلى + 4 في الأسفل)
  */
 export function paginateGiftsHorizontal(
   gifts: GiftItem[],

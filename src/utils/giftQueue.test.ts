@@ -140,3 +140,35 @@ test('custom admin gift with videoUrl resolves to cinematic_vip showcase even at
   assert.equal(res.state.activeVip?.event.gift.imageUrl, '/uploads/gifts/custom.png');
   assert.equal(res.state.activeVip?.durationMs, 12000);
 });
+
+test('preview events and custom image-only gifts trigger cinematic showcase immediately', () => {
+  let state = createInitialGiftQueueState();
+  const previewClassic = enqueueGiftEvent(
+    state,
+    makeEvent('preview_123', 'rose', 'u1', 'u2', 1, 1000),
+    1000
+  );
+  assert.equal(previewClassic.mode, 'cinematic_vip');
+  assert.equal(previewClassic.state.activeVip?.event.gift.id, 'rose');
+
+  state = createInitialGiftQueueState();
+  const customImageRes = enqueueGiftEvent(
+    state,
+    {
+      ...makeEvent('img_1', 'rose', 'u1', 'u2', 1, 2000),
+      gift: {
+        id: 'gift_custom_img',
+        name: 'هدية مخصصة عمودية',
+        subtitle: '',
+        price: 100,
+        tier: 'classic',
+        accentHex: '#F59E0B',
+        imageUrl: '/uploads/gifts/portrait.png',
+        enabled: true,
+      },
+    },
+    2000
+  );
+  assert.equal(customImageRes.mode, 'cinematic_vip');
+  assert.equal(customImageRes.state.activeVip?.event.gift.imageUrl, '/uploads/gifts/portrait.png');
+});

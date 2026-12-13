@@ -58,6 +58,12 @@ import {
   sanitizeGameForViewer,
   startRoomGame,
 } from './gameEngines';
+import {
+  collectGiftUploadUrls,
+  extractPersistableGiftChanges,
+  mergeGiftCatalogSnapshots,
+  mergeRoomsSnapshots,
+} from '../src/utils/persistenceSync';
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const STORE_FILE = path.join(DATA_DIR, 'sawtna-store.json');
@@ -120,6 +126,8 @@ export interface PersistedStore {
   idempotencyKeys: string[];
   unlockedRoomsByUser: Record<string, string[]>;
   adminPasscodeHash?: string;
+  deletedRoomIds?: string[];
+  deletedGiftIds?: string[];
 }
 
 const ADMIN_SESSION_TTL_MS = 30 * 60 * 1000;
@@ -243,6 +251,8 @@ function createSeedStore(): PersistedStore {
     activeGameIdByRoom: {},
     idempotencyKeys: [],
     unlockedRoomsByUser: {},
+    deletedRoomIds: [],
+    deletedGiftIds: [],
   };
 }
 
@@ -331,12 +341,15 @@ class SawtnaStore {
               enabled: saved.enabled !== false,
             };
           });
+          const deletedGiftSet = new Set(parsed.deletedGiftIds ?? []);
           for (const saved of parsed.giftCatalog ?? []) {
-            if (!registryIds.has(saved.id)) {
+            if (!registryIds.has(saved.id) && !deletedGiftSet.has(saved.id)) {
               mergedCatalog.push(saved);
             }
           }
           parsed.giftCatalog = mergedCatalog;
+          parsed.deletedRoomIds = parsed.deletedRoomIds ?? [];
+          parsed.deletedGiftIds = parsed.deletedGiftIds ?? [];
           return parsed;
         }
       }
@@ -750,6 +763,8 @@ class SawtnaStore {
       ),
       notifications: this.data.notificationsByUser[uid] ?? [],
       activeGamesByRoom,
+      deletedRoomIds: this.data.deletedRoomIds ?? [],
+      deletedGiftIds: this.data.deletedGiftIds ?? [],
     };
   }
 
@@ -1655,6 +1670,9 @@ class SawtnaStore {
     delete this.data.rooms[roomId];
     delete this.data.roomPasswordHashes[roomId];
     delete this.data.messagesByRoom[roomId];
+    this.data.deletedRoomIds = Array.from(
+      new Set([...(this.data.deletedRoomIds ?? []), roomId])
+    ).slice(-500);
     if (this.isAppAdmin(actorUid)) {
       this.pushAudit(actorUid, 'حذف غرفة', room.title);
     }
@@ -2628,6 +2646,9 @@ class SawtnaStore {
           return { ok: false, error: 'الهدايا الأساسية يمكن تعطيلها فقط، الحذف النهائي متاح للهدايا المضافة.' };
         }
         this.data.giftCatalog.splice(idx, 1);
+        this.data.deletedGiftIds = Array.from(
+          new Set([...(this.data.deletedGiftIds ?? []), target.id])
+        ).slice(-500);
         catalogUpdated = true;
         this.pushAudit(actorUid, 'حذف هدية مخصصة', target.name);
         break;
@@ -2694,6 +2715,127 @@ class SawtnaStore {
 
     this.persistNow();
     return { ok: true, updatedUser, kickedUser, updatedRoom, catalogUpdated };
+  }
+
+  hydratePersistentSnapshot(
+    payload: {
+      rooms?: VoiceRoom[];
+      giftCatalog?: GiftItem[];
+      deletedRoomIds?: string[];
+      deletedGiftIds?: string[];
+    },
+    giftUploadsDir: string
+  ): {
+    ok: true;
+    changedRooms: boolean;
+    changedCatalog: boolean;
+    rooms: VoiceRoom[];
+    giftCatalog: GiftItem[];
+    allGiftCatalog: GiftItem[];
+    missingMediaUrls: string[];
+  } {
+    const seedRoomIds = new Set(INITIAL_ROOMS.map((r) => r.id));
+    const mergedDeletedRooms = Array.from(
+      new Set([...(this.data.deletedRoomIds ?? []), ...(payload.deletedRoomIds ?? [])])
+    ).slice(-500);
+    const mergedDeletedGifts = Array.from(
+      new Set([...(this.data.deletedGiftIds ?? []), ...(payload.deletedGiftIds ?? [])])
+    ).slice(-500);
+
+    const roomRes = mergeRoomsSnapshots(
+      this.data.rooms,
+      Array.isArray(payload.rooms) ? payload.rooms : [],
+      mergedDeletedRooms,
+      seedRoomIds
+    );
+
+    if (roomRes.changed) {
+      const normalizedRooms: Record<string, VoiceRoom> = {};
+      for (const [rid, r] of Object.entries(roomRes.rooms)) {
+        const clampedSeats = Math.min(24, Math.max(4, Number(r.maxSeats || 8)));
+        if (r.hostId && !this.data.users[r.hostId]) {
+          this.identifyOrSyncUser({
+            uid: r.hostId,
+            displayName: r.hostName || 'مضيف صَوتنا',
+            avatarUrl: r.hostAvatar || '',
+          });
+        }
+        const host = this.data.users[r.hostId];
+        const hydratedRoom: VoiceRoom = {
+          ...r,
+          maxSeats: clampedSeats,
+          seats: buildEmptySeats(
+            clampedSeats,
+            Array.isArray(r.seats) && r.seats.length > 0
+              ? r.seats
+              : host
+                ? [
+                    {
+                      seatIndex: 0,
+                      occupiedByUid: host.uid,
+                      displayName: host.displayName,
+                      avatarUrl: host.avatarUrl,
+                      isMuted: false,
+                      isLocked: false,
+                      isSpeaking: false,
+                      isHost: true,
+                      charmCoins: 0,
+                      audioStatus: 'disconnected',
+                    },
+                  ]
+                : []
+          ),
+          listeners: Array.isArray(r.listeners) ? r.listeners : [],
+          members: Array.isArray(r.members) ? r.members : [],
+          micRequests: Array.isArray(r.micRequests) ? r.micRequests : [],
+          bans: Array.isArray(r.bans) ? r.bans : [],
+        };
+        normalizedRooms[rid] = this.normalizeRoom(hydratedRoom);
+      }
+      this.data.rooms = normalizedRooms;
+    }
+
+    const incomingGiftChanges = Array.isArray(payload.giftCatalog) ? payload.giftCatalog : [];
+    const currentServerChanges = extractPersistableGiftChanges(this.data.giftCatalog);
+    const mergedCatalog = mergeGiftCatalogSnapshots(
+      GIFT_REGISTRY,
+      [incomingGiftChanges, currentServerChanges],
+      mergedDeletedGifts
+    );
+
+    const changedCatalog =
+      JSON.stringify(mergedCatalog) !== JSON.stringify(this.data.giftCatalog);
+    if (changedCatalog) {
+      this.data.giftCatalog = mergedCatalog;
+    }
+
+    this.data.deletedRoomIds = mergedDeletedRooms;
+    this.data.deletedGiftIds = mergedDeletedGifts;
+
+    if (roomRes.changed || changedCatalog) {
+      this.persistNow();
+    }
+
+    const uploadUrls = collectGiftUploadUrls(this.data.giftCatalog);
+    const missingMediaUrls = uploadUrls.filter((url) => {
+      const filename = url.slice('/uploads/gifts/'.length);
+      if (!filename || filename.includes('..') || filename.includes('/')) return false;
+      return !fs.existsSync(path.join(giftUploadsDir, filename));
+    });
+
+    const rooms = Object.values(this.data.rooms)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((r) => this.decorateRoom(r));
+
+    return {
+      ok: true,
+      changedRooms: roomRes.changed,
+      changedCatalog,
+      rooms,
+      giftCatalog: this.data.giftCatalog.filter((g) => g.enabled !== false),
+      allGiftCatalog: this.data.giftCatalog,
+      missingMediaUrls,
+    };
   }
 }
 

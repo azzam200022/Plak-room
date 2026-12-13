@@ -1029,8 +1029,9 @@ export function resolveGiftConfig(gift: GiftItem, quantity = 1): ResolvedGiftCon
     gift.tier === '3d';
 
   const hasVideo = Boolean(gift.videoUrl && gift.videoUrl.trim().length > 0);
+  const hasCustomImage = Boolean(gift.imageUrl && gift.imageUrl.trim().length > 0);
   const displayMode: GiftDisplayMode =
-    hasVideo || elevatedToVip
+    hasVideo || hasCustomImage || elevatedToVip
       ? 'cinematic_vip'
       : (gift.displayMode ?? (isPremiumTier ? 'cinematic_vip' : 'combo_banner'));
 

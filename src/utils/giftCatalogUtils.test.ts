@@ -20,13 +20,13 @@ test('gift section classification maps every gift into 3 tiers by coin value', (
   assert.equal(resolveGiftSectionByValue(10000), 'royal');
 });
 
-test('paginateGiftsHorizontal splits each of the 3 sections into pages of 10 (5 top + 5 bottom)', () => {
+test('paginateGiftsHorizontal splits each of the 3 sections into pages of 8 (4 top + 4 bottom)', () => {
   for (const sec of GIFT_SECTIONS) {
     const items = filterGiftsBySection(GIFT_REGISTRY, sec.id);
-    assert.ok(items.length > 10, `Section ${sec.id} should have > 10 gifts`);
-    const pages = paginateGiftsHorizontal(items, 10);
-    assert.equal(pages.length, Math.ceil(items.length / 10));
-    assert.equal(pages[0].length, 10);
+    assert.ok(items.length > 8, `Section ${sec.id} should have > 8 gifts`);
+    const pages = paginateGiftsHorizontal(items, 8);
+    assert.equal(pages.length, Math.ceil(items.length / 8));
+    assert.equal(pages[0].length, 8);
   }
 });
 

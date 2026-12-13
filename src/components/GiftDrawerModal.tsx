@@ -252,13 +252,25 @@ export function GiftDrawerModal({
   };
 
   const handlePreview = () => {
-    if (!activeRecipient || !onPreviewGift) return;
+    if (!onPreviewGift) return;
+    const previewTarget = activeRecipient
+      ? {
+          uid: isAllSpeakers ? occupiedSpeakers[0].occupiedByUid : activeRecipient.uid,
+          name: isAllSpeakers ? 'جميع المتحدثين' : activeRecipient.name,
+          avatarUrl: activeRecipient.avatarUrl,
+        }
+      : {
+          uid: currentUserUid,
+          name: 'معاينة العرض',
+          avatarUrl: '',
+        };
+    onClose();
     onPreviewGift(
       selectedGift,
-      isAllSpeakers ? occupiedSpeakers[0].occupiedByUid : activeRecipient.uid,
-      isAllSpeakers ? 'جميع المتحدثين' : activeRecipient.name,
+      previewTarget.uid,
+      previewTarget.name,
       quantity,
-      activeRecipient.avatarUrl
+      previewTarget.avatarUrl
     );
   };
 
@@ -413,15 +425,15 @@ export function GiftDrawerModal({
           </div>
         </div>
 
-        {/* Row 3: 5x2 Horizontal Paged Gift Grid */}
+        {/* Row 3: 4x2 Horizontal Paged Gift Grid (2 rows of 4 large clear gifts) */}
         <div
           ref={trackRef}
           onScroll={handleTrackScroll}
           data-testid="gift-horizontal-track"
-          className="mt-2 flex w-full snap-x snap-mandatory overflow-x-auto scroll-smooth"
+          className="mt-2.5 flex w-full snap-x snap-mandatory overflow-x-auto scroll-smooth"
         >
           {giftPages.length === 0 ? (
-            <div className="flex h-[156px] w-full shrink-0 items-center justify-center text-xs text-slate-400">
+            <div className="flex h-[200px] w-full shrink-0 items-center justify-center text-xs text-slate-400">
               لا توجد هدايا مفعّلة في هذا التصنيف حالياً
             </div>
           ) : (
@@ -432,7 +444,7 @@ export function GiftDrawerModal({
                   pageRefs.current[pageIdx] = el;
                 }}
                 data-testid={`gift-tray-page-${pageIdx}`}
-                className="grid w-full shrink-0 snap-center grid-cols-5 content-start gap-1.5"
+                className="grid w-full shrink-0 snap-center grid-cols-4 content-start gap-2"
               >
                 {pageGifts.map((gift) => {
                   const active = selectedGift.id === gift.id;
@@ -446,16 +458,21 @@ export function GiftDrawerModal({
                         setErrorMsg('');
                         setComboBurstCount(0);
                       }}
-                      className={`group relative flex h-[74px] flex-col items-center justify-between rounded-2xl border px-1 py-1.5 text-center transition-all ${
+                      className={`group relative flex h-[96px] flex-col items-center justify-between overflow-hidden rounded-2xl border px-1.5 py-2 text-center transition-all ${
                         active
-                          ? 'border-amber-400/85 bg-gradient-to-b from-amber-500/20 via-violet-500/15 to-[#160D2E] shadow-[0_0_14px_rgba(245,158,11,0.28)]'
-                          : 'border-purple-300/12 bg-white/[0.035] hover:border-purple-300/30 hover:bg-white/[0.07]'
+                          ? 'border-amber-400/90 bg-gradient-to-b from-amber-500/22 via-violet-500/18 to-[#160D2E] shadow-[0_0_16px_rgba(245,158,11,0.34)]'
+                          : 'border-purple-300/15 bg-white/[0.04] hover:border-purple-300/35 hover:bg-white/[0.08]'
                       }`}
                     >
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute top-2 h-11 w-11 rounded-full blur-md opacity-35 transition-opacity group-hover:opacity-60"
+                        style={{ backgroundColor: gift.accentHex }}
+                      />
                       {gift.videoUrl && (
                         <span
                           title="تتضمن فيديو احتفالي"
-                          className="absolute top-1 left-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-amber-400/20 text-amber-300"
+                          className="absolute top-1.5 left-1.5 z-10 flex h-4 w-4 items-center justify-center rounded-full bg-amber-400/25 text-amber-300"
                         >
                           <Film className="h-2.5 w-2.5" aria-hidden="true" />
                         </span>
@@ -464,12 +481,14 @@ export function GiftDrawerModal({
                         giftId={gift.id}
                         imageUrl={gift.imageUrl}
                         alt={gift.name}
-                        className="h-8 w-8 shrink-0 transition-transform duration-150 group-hover:scale-105"
+                        className={`relative z-10 shrink-0 drop-shadow-[0_6px_12px_rgba(0,0,0,0.45)] transition-transform duration-150 group-hover:scale-110 ${
+                          gift.imageUrl ? 'h-[52px] w-full max-w-[78px]' : 'h-[52px] w-[52px]'
+                        }`}
                       />
-                      <span className="w-full truncate text-[9.5px] font-semibold leading-tight text-slate-100">
+                      <span className="relative z-10 w-full truncate text-[10.5px] font-bold leading-tight text-slate-100">
                         {gift.name}
                       </span>
-                      <span className="inline-flex items-center gap-0.5 font-mono-num text-[9.5px] font-bold leading-none text-amber-300 tabular-nums">
+                      <span className="relative z-10 inline-flex items-center gap-0.5 font-mono-num text-[10px] font-extrabold leading-none text-amber-300 tabular-nums">
                         <Coins className="h-2.5 w-2.5 text-amber-400" aria-hidden="true" />
                         {gift.price.toLocaleString('en-US')}
                       </span>
@@ -579,10 +598,9 @@ export function GiftDrawerModal({
           {onPreviewGift && (
             <button
               type="button"
-              disabled={!activeRecipient}
               onClick={handlePreview}
               data-testid="gift-drawer-preview-btn"
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full border border-purple-300/20 bg-[#1B1035]/90 px-4 text-xs font-semibold text-slate-200 hover:bg-white/10 whitespace-nowrap shrink-0 disabled:opacity-45"
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full border border-purple-300/20 bg-[#1B1035]/90 px-4 text-xs font-semibold text-slate-200 hover:bg-white/10 whitespace-nowrap shrink-0"
             >
               <Sparkles className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
               <span>معاينة</span>

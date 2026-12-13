@@ -67,6 +67,8 @@ import {
   deleteMessageApi,
   deleteRoomApi,
   fetchBootstrap,
+  hydrateGiftMediaApi,
+  hydratePersistenceApi,
   joinGameApi,
   markNotificationsReadApi,
   moderateMemberApi,
@@ -85,8 +87,32 @@ import {
   updateRoomApi,
   verifyRoomPasswordApi,
   closeGameApi,
+  type BootstrapResponse,
 } from './services/apiClient';
-import { syncSignedInUserProfile } from './services/firestoreService';
+import {
+  createFirestoreRoom,
+  deleteFirestoreRoom,
+  fetchFirestoreGiftCatalog,
+  fetchFirestoreRooms,
+  fetchGiftMediaFromFirestore,
+  syncSignedInUserProfile,
+  upsertFirestoreGift,
+  upsertFirestoreRoom,
+} from './services/firestoreService';
+import {
+  loadMediaBlobBackup,
+  readLocalPersistedSnapshot,
+  removeLocalPersistedRoom,
+  saveLocalPersistedCatalog,
+  saveLocalPersistedRoom,
+  saveLocalPersistedRoomsBulk,
+  saveMediaBlobBackup,
+} from './services/localPersistenceBackup';
+import {
+  extractPersistableGiftChanges,
+  mergeGiftCatalogSnapshots,
+  mergeRoomsSnapshots,
+} from './utils/persistenceSync';
 import { useWebRTCAudio } from './hooks/useWebRTCAudio';
 import { Avatar } from './components/Avatar';
 import { GiftCelebrationOverlay } from './components/GiftArtwork';
@@ -273,32 +299,142 @@ function AppShell() {
     return () => window.clearTimeout(timerId);
   }, [giftQueue.activeBanners, giftQueue.bannerQueue]);
 
-  const loadBootstrap = useCallback(async (uid: string) => {
-    try {
-      const data = await fetchBootstrap(uid);
-      const savedFavs = readFavoriteRooms(uid);
-      const mergedUser: UserProfile = {
-        ...data.currentUser,
-        favoriteRoomIds: Array.from(
-          new Set([...(data.currentUser.favoriteRoomIds ?? []), ...savedFavs])
-        ),
-      };
-      setCurrentUser(mergedUser);
-      setCommunityUsers(data.communityUsers);
-      setRooms(data.rooms);
-      setMessagesByRoom(data.messagesByRoom);
-      if (data.giftCatalog.length > 0) setGiftCatalog(data.giftCatalog);
-      if (data.categories.length > 0) setCategories(data.categories);
-      setWalletTransactions(data.walletTransactions);
-      setDailyClaimed(data.dailyClaimed);
-      setFriendships(data.friendships);
-      setDirectMessages(data.directMessages);
-      setNotifications(data.notifications);
-      setActiveGamesByRoom(data.activeGamesByRoom);
-    } catch (err) {
-      console.error('Bootstrap error:', err);
-    }
-  }, []);
+  const restoreMissingGiftMedia = useCallback(
+    async (uid: string, missingMediaUrls: string[]) => {
+      if (missingMediaUrls.length === 0) return;
+      let restoredAny = false;
+      await Promise.all(
+        missingMediaUrls.map(async (mediaUrl) => {
+          try {
+            let blob = await loadMediaBlobBackup(mediaUrl);
+            if (!blob && auth.currentUser?.emailVerified) {
+              blob = await fetchGiftMediaFromFirestore(mediaUrl);
+              if (blob) {
+                await saveMediaBlobBackup(mediaUrl, blob.mimeType, blob.bytes);
+              }
+            }
+            if (blob) {
+              await hydrateGiftMediaApi(uid, mediaUrl, blob.mimeType, blob.bytes);
+              restoredAny = true;
+            }
+          } catch (err) {
+            console.error('Media restore failed for', mediaUrl, err);
+          }
+        })
+      );
+      if (restoredAny && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('sawtna:media-restored'));
+      }
+    },
+    []
+  );
+
+  const hydrateAllPersistence = useCallback(
+    async (uid: string, data: BootstrapResponse) => {
+      const localSnapshot = readLocalPersistedSnapshot();
+      const seedRoomIds = new Set(INITIAL_ROOMS.map((r) => r.id));
+
+      const [fsRoomsRes, fsGiftsRes] = await Promise.allSettled([
+        fetchFirestoreRooms(),
+        fetchFirestoreGiftCatalog(),
+      ]);
+      const firestoreRooms = fsRoomsRes.status === 'fulfilled' ? fsRoomsRes.value : [];
+      const firestoreGifts = fsGiftsRes.status === 'fulfilled' ? fsGiftsRes.value : [];
+
+      const deletedRoomIds = Array.from(
+        new Set([...(data.deletedRoomIds ?? []), ...localSnapshot.deletedRoomIds])
+      );
+      const deletedGiftIds = Array.from(
+        new Set([...(data.deletedGiftIds ?? []), ...localSnapshot.deletedGiftIds])
+      );
+
+      const serverRoomMap: Record<string, VoiceRoom> = {};
+      for (const r of data.rooms) {
+        serverRoomMap[r.id] = r;
+      }
+      const mergedRooms = mergeRoomsSnapshots(
+        serverRoomMap,
+        [...localSnapshot.rooms, ...firestoreRooms],
+        deletedRoomIds,
+        seedRoomIds
+      );
+      const nonSeedRooms = Object.values(mergedRooms.rooms).filter(
+        (r) => !seedRoomIds.has(r.id)
+      );
+
+      const serverGiftChanges = extractPersistableGiftChanges(data.giftCatalog);
+      const mergedCatalogFull = mergeGiftCatalogSnapshots(
+        GIFT_REGISTRY,
+        [localSnapshot.gifts, firestoreGifts, serverGiftChanges],
+        deletedGiftIds
+      );
+      const persistableGiftChanges = extractPersistableGiftChanges(mergedCatalogFull);
+
+      if (nonSeedRooms.length > 0 || persistableGiftChanges.length > 0 || deletedRoomIds.length > 0 || deletedGiftIds.length > 0) {
+        const hydrated = await hydratePersistenceApi(uid, {
+          rooms: nonSeedRooms,
+          giftCatalog: persistableGiftChanges,
+          deletedRoomIds,
+          deletedGiftIds,
+        });
+
+        if (hydrated.missingMediaUrls.length > 0) {
+          await restoreMissingGiftMedia(uid, hydrated.missingMediaUrls);
+        }
+
+        setRooms(hydrated.rooms);
+        if (hydrated.giftCatalog.length > 0) {
+          setGiftCatalog(hydrated.giftCatalog);
+        }
+
+        const hydratedNonSeedRooms = hydrated.rooms.filter((r) => !seedRoomIds.has(r.id));
+        saveLocalPersistedRoomsBulk(hydratedNonSeedRooms, deletedRoomIds);
+        saveLocalPersistedCatalog(
+          hydrated.allGiftCatalog ?? hydrated.giftCatalog,
+          deletedGiftIds
+        );
+      } else {
+        saveLocalPersistedRoomsBulk(
+          data.rooms.filter((r) => !seedRoomIds.has(r.id)),
+          deletedRoomIds
+        );
+        saveLocalPersistedCatalog(data.giftCatalog, deletedGiftIds);
+      }
+    },
+    [restoreMissingGiftMedia]
+  );
+
+  const loadBootstrap = useCallback(
+    async (uid: string) => {
+      try {
+        const data = await fetchBootstrap(uid);
+        const savedFavs = readFavoriteRooms(uid);
+        const mergedUser: UserProfile = {
+          ...data.currentUser,
+          favoriteRoomIds: Array.from(
+            new Set([...(data.currentUser.favoriteRoomIds ?? []), ...savedFavs])
+          ),
+        };
+        setCurrentUser(mergedUser);
+        setCommunityUsers(data.communityUsers);
+        setRooms(data.rooms);
+        setMessagesByRoom(data.messagesByRoom);
+        if (data.giftCatalog.length > 0) setGiftCatalog(data.giftCatalog);
+        if (data.categories.length > 0) setCategories(data.categories);
+        setWalletTransactions(data.walletTransactions);
+        setDailyClaimed(data.dailyClaimed);
+        setFriendships(data.friendships);
+        setDirectMessages(data.directMessages);
+        setNotifications(data.notifications);
+        setActiveGamesByRoom(data.activeGamesByRoom);
+
+        await hydrateAllPersistence(uid, data);
+      } catch (err) {
+        console.error('Bootstrap error:', err);
+      }
+    },
+    [hydrateAllPersistence]
+  );
 
   useEffect(() => {
     setAdminToken('');
@@ -311,7 +447,7 @@ function AppShell() {
       if (fbUser && fbUser.emailVerified) {
         try {
           const synced = await syncSignedInUserProfile(fbUser);
-          await syncSessionApi({
+          const sessionRes = await syncSessionApi({
             uid: fbUser.uid,
             displayName: synced.displayName,
             handle: synced.handle,
@@ -319,9 +455,28 @@ function AppShell() {
             email: fbUser.email || undefined,
             bio: synced.bio,
           });
+          setCurrentUser((prev) => ({ ...prev, ...sessionRes.user }));
           setIsFirebaseSignedIn(true);
           saveActiveUid(fbUser.uid);
-          setActiveUid(fbUser.uid);
+
+          // Push any locally created gifts/rooms up to Firestore once verified owner signs in
+          const localSnap = readLocalPersistedSnapshot();
+          if ((fbUser.email || '').trim().toLowerCase() === 'zzam8160@gmail.com') {
+            for (const g of localSnap.gifts) {
+              void upsertFirestoreGift(g).catch(() => {});
+            }
+          }
+          for (const r of localSnap.rooms) {
+            if (r.hostId === fbUser.uid) {
+              void upsertFirestoreRoom(r).catch(() => {});
+            }
+          }
+
+          if (fbUser.uid === activeUid) {
+            await loadBootstrap(fbUser.uid);
+          } else {
+            setActiveUid(fbUser.uid);
+          }
         } catch (err) {
           console.error(err);
         }
@@ -330,7 +485,7 @@ function AppShell() {
       }
     });
     return unsubscribe;
-  }, []);
+  }, [activeUid, loadBootstrap]);
 
   // Real-Time WebSocket Client for Room Sync, Chat, Gifts, Games, Notifications & WebRTC
   useEffect(() => {
@@ -824,6 +979,12 @@ function AppShell() {
     try {
       const res = await updateRoomApi(currentUser.uid, activeRoomId, patch);
       setRooms((prev) => prev.map((r) => (r.id === res.room.id ? res.room : r)));
+      saveLocalPersistedRoom(res.room);
+      if (auth.currentUser?.emailVerified) {
+        void upsertFirestoreRoom(res.room).catch((err) =>
+          console.error('Firestore room update sync failed:', err)
+        );
+      }
       showToast('تم تحديث إعدادات الغرفة');
       return { ok: true };
     } catch (err) {
@@ -837,6 +998,12 @@ function AppShell() {
     try {
       const res = await updateRoomApi(currentUser.uid, roomId, { status: 'live' });
       setRooms((prev) => prev.map((r) => (r.id === res.room.id ? res.room : r)));
+      saveLocalPersistedRoom(res.room);
+      if (auth.currentUser?.emailVerified) {
+        void upsertFirestoreRoom(res.room).catch((err) =>
+          console.error('Firestore room reopen sync failed:', err)
+        );
+      }
       finalizeEnterRoom(roomId);
       showToast('تم إعادة فتح غرفتك المحفوظة');
     } catch (err) {
@@ -851,6 +1018,12 @@ function AppShell() {
       await deleteRoomApi(currentUser.uid, rid);
       leaveAudioChannel();
       setRooms((prev) => prev.filter((r) => r.id !== rid));
+      removeLocalPersistedRoom(rid);
+      if (auth.currentUser?.emailVerified) {
+        void deleteFirestoreRoom(rid).catch((err) =>
+          console.error('Firestore room delete failed:', err)
+        );
+      }
       setActiveRoomId(null);
       setShowStageScreen(false);
       showToast('تم حذف الغرفة بنجاح');
@@ -984,6 +1157,12 @@ function AppShell() {
     try {
       const res = await createRoomApi(currentUser.uid, payload);
       setRooms((prev) => (prev.some((r) => r.id === res.room.id) ? prev : [res.room, ...prev]));
+      saveLocalPersistedRoom(res.room);
+      if (auth.currentUser?.emailVerified) {
+        void createFirestoreRoom(res.room).catch((err) =>
+          console.error('Firestore create room sync failed:', err)
+        );
+      }
       if (res.systemMessage) {
         setMessagesByRoom((prev) => ({
           ...prev,
@@ -1007,6 +1186,12 @@ function AppShell() {
       setCurrentUser(res.user);
       if (res.room) {
         setRooms((prev) => prev.map((r) => (r.id === res.room!.id ? res.room! : r)));
+        saveLocalPersistedRoom(res.room);
+        if (auth.currentUser?.emailVerified) {
+          void upsertFirestoreRoom(res.room).catch((err) =>
+            console.error('Firestore room theme sync failed:', err)
+          );
+        }
       }
       if (res.tx) {
         setWalletTransactions((prev) => [res.tx!, ...prev]);
@@ -1386,6 +1571,7 @@ function AppShell() {
                   adminToken={adminToken}
                   onAdminTokenChange={setAdminToken}
                   onRefreshBootstrap={() => loadBootstrap(activeUid)}
+                  onCatalogSynced={(nextCatalog) => setGiftCatalog(nextCatalog)}
                 />
               ) : (
                 <ProfileView

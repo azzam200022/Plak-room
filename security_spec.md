@@ -10,6 +10,7 @@
 7. `notifications/{notifId}` can only be read or marked read (`isRead`) by `recipientUid == request.auth.uid`.
 8. `reports/{reportId}` can only be created with `reporterId == request.auth.uid` and `status == 'open'`, and only `isAdmin()` can list all reports or transition report status to `resolved` or `dismissed`.
 9. `gameMatches/{matchId}` preserves terminal state locking once `status == 'finished'`.
+10. `giftCatalog/{giftId}`, `giftMedia/{mediaId}`, and `giftMedia/{mediaId}/chunks/{chunkId}` can only be created, modified, or deleted by verified administrators (`isAdmin()`), while catalog reads require explicit `enabled`/`totalChunks` resource predicates.
 
 ## 2. Dirty Dozen Attack Payloads
 1. Shadow Update: `{ uid: "attacker", displayName: "Evil", isAdmin: true, ... }` -> Rejected by `keys().hasOnly(...)`

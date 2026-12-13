@@ -695,6 +695,78 @@ async function startServer(): Promise<void> {
     }
   );
 
+  /* ==================== PERSISTENT STORAGE HYDRATION ROUTES ==================== */
+
+  app.post('/api/persistence/hydrate', (req: Request, res: Response) => {
+    const uid = getUidFromReq(req);
+    const beforeRoomIds = new Set(sawtnaStore.getBootstrap(uid).rooms.map((r) => r.id));
+    const body = (req.body || {}) as {
+      rooms?: never[];
+      giftCatalog?: never[];
+      deletedRoomIds?: string[];
+      deletedGiftIds?: string[];
+    };
+    const result = sawtnaStore.hydratePersistentSnapshot(body, giftUploadsDir);
+    if (result.changedRooms) {
+      for (const room of result.rooms) {
+        if (!beforeRoomIds.has(room.id)) {
+          broadcastAll({ type: 'room:created', room });
+        }
+      }
+    }
+    if (result.changedCatalog) {
+      broadcastAll({
+        type: 'catalog:updated',
+        giftCatalog: result.giftCatalog,
+      });
+    }
+    res.json(result);
+  });
+
+  app.post(
+    '/api/persistence/hydrate-media',
+    express.raw({ type: '*/*', limit: '26mb' }),
+    (req: Request, res: Response) => {
+      const mediaUrl = String(req.headers['x-media-url'] || '').trim();
+      const match = mediaUrl.match(
+        /^\/uploads\/gifts\/(gift_[a-zA-Z0-9_\-]+\.(png|jpg|jpeg|webp|gif|mp4|webm|mov))$/i
+      );
+      if (!match) {
+        res.status(400).json({ ok: false, error: 'مسار الملف المطلوب استعادته غير صالح.' });
+        return;
+      }
+      const filename = match[1];
+      const urlExt = match[2].toLowerCase() === 'jpeg' ? 'jpg' : match[2].toLowerCase();
+      const contentType = String(req.headers['content-type'] || '')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      const spec = ALLOWED_MEDIA_MIME[contentType];
+      if (!spec || spec.ext !== urlExt) {
+        res.status(415).json({ ok: false, error: 'نوع الوسائط غير مطابق للملف.' });
+        return;
+      }
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).json({ ok: false, error: 'بيانات الملف فارغة.' });
+        return;
+      }
+      if (req.body.length > spec.maxBytes || !matchesMediaMagicBytes(spec.ext, req.body)) {
+        res.status(400).json({ ok: false, error: 'محتوى الملف غير صالح أو يتجاوز الحد المسموح.' });
+        return;
+      }
+
+      const destPath = path.resolve(giftUploadsDir, filename);
+      if (!destPath.startsWith(giftUploadsDir + path.sep)) {
+        res.status(400).json({ ok: false, error: 'مسار الحفظ غير صالح.' });
+        return;
+      }
+      if (!fs.existsSync(destPath)) {
+        fs.writeFileSync(destPath, req.body);
+      }
+      res.json({ ok: true, url: mediaUrl });
+    }
+  );
+
   /* ==================== WEBSOCKET REAL-TIME + WEBRTC SIGNALING ==================== */
 
   const server = http.createServer(app);

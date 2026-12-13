@@ -2,7 +2,6 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Sparkles, X } from 'lucide-react';
 import type { GiftItem, GiftPreferences } from '../types';
-import { Avatar } from './Avatar';
 
 function sanitizeDisplayMediaUrl(raw?: string): string | null {
   if (!raw) return null;
@@ -40,6 +39,13 @@ export function GiftSvg({
     setImgFailed(false);
   }, [imageUrl]);
 
+  useEffect(() => {
+    if (!imageUrl || typeof window === 'undefined') return;
+    const onRestored = () => setImgFailed(false);
+    window.addEventListener('sawtna:media-restored', onRestored);
+    return () => window.removeEventListener('sawtna:media-restored', onRestored);
+  }, [imageUrl]);
+
   const safeImageUrl = sanitizeDisplayMediaUrl(imageUrl);
   if (safeImageUrl && !imgFailed) {
     return (
@@ -47,8 +53,10 @@ export function GiftSvg({
         src={safeImageUrl}
         alt={alt || giftId}
         loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
         onError={() => setImgFailed(true)}
-        className={`${className} rounded-xl object-contain`}
+        className={`${className} object-contain`}
       />
     );
   }
@@ -362,6 +370,200 @@ export function GiftSvg({
         </svg>
       );
 
+    case 'golden_yacht':
+    case 'crystal_chariot':
+      return (
+        <svg viewBox="0 0 96 96" fill="none" className={className} aria-hidden="true">
+          <defs>
+            <radialGradient id={`${uid}-bg`} cx="50%" cy="54%" r="50%">
+              <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.4" />
+              <stop offset="100%" stopColor="#0369A1" stopOpacity="0" />
+            </radialGradient>
+            <linearGradient id={`${uid}-hull`} x1="12" y1="42" x2="84" y2="70" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#FFFBEB" />
+              <stop offset="35%" stopColor="#FBBF24" />
+              <stop offset="85%" stopColor="#B45309" />
+              <stop offset="100%" stopColor="#78350F" />
+            </linearGradient>
+            <linearGradient id={`${uid}-glass`} x1="30" y1="26" x2="66" y2="48" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#E0F2FE" />
+              <stop offset="50%" stopColor="#38BDF8" />
+              <stop offset="100%" stopColor="#0F172A" />
+            </linearGradient>
+          </defs>
+          <circle cx="48" cy="50" r="42" fill={`url(#${uid}-bg)`} />
+          <path d="M10 68C26 63 70 63 86 68C72 74 24 74 10 68Z" fill="#0EA5E9" fillOpacity="0.35" />
+          <path d="M16 72C34 69 62 69 80 72" stroke="#BAE6FD" strokeOpacity="0.65" strokeWidth="1.6" strokeLinecap="round" />
+          <path d="M28 40L36 28H58L66 40H28Z" fill={`url(#${uid}-glass)`} stroke="#FEF3C7" strokeWidth="1.3" strokeLinejoin="round" />
+          <path d="M22 48L30 38H66L75 48H22Z" fill="#FFFBEB" fillOpacity="0.92" stroke="#FDE68A" strokeWidth="1.2" strokeLinejoin="round" />
+          <path d="M11 50H84L74 65H21L11 50Z" fill={`url(#${uid}-hull)`} stroke="#FEF3C7" strokeWidth="1.4" strokeLinejoin="round" />
+          <path d="M18 55H76" stroke="#FFFBEB" strokeOpacity="0.55" strokeWidth="1.2" strokeLinecap="round" />
+          <circle cx="40" cy="43" r="1.8" fill="#0EA5E9" />
+          <circle cx="48" cy="43" r="1.8" fill="#0EA5E9" />
+          <circle cx="56" cy="43" r="1.8" fill="#0EA5E9" />
+        </svg>
+      );
+
+    case 'private_jet':
+    case 'space_shuttle':
+      return (
+        <svg viewBox="0 0 96 96" fill="none" className={className} aria-hidden="true">
+          <defs>
+            <radialGradient id={`${uid}-bg`} cx="50%" cy="48%" r="50%">
+              <stop offset="0%" stopColor="#A855F7" stopOpacity="0.38" />
+              <stop offset="100%" stopColor="#1E3A8A" stopOpacity="0" />
+            </radialGradient>
+            <linearGradient id={`${uid}-jet`} x1="16" y1="20" x2="78" y2="76" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#FFFFFF" />
+              <stop offset="45%" stopColor="#E0F2FE" />
+              <stop offset="100%" stopColor="#38BDF8" />
+            </linearGradient>
+          </defs>
+          <circle cx="48" cy="48" r="42" fill={`url(#${uid}-bg)`} />
+          <path d="M16 66L34 52" stroke="#F59E0B" strokeWidth="3.5" strokeLinecap="round" strokeOpacity="0.7" />
+          <path d="M22 72L40 58" stroke="#38BDF8" strokeWidth="2.5" strokeLinecap="round" strokeOpacity="0.6" />
+          <path d="M14 52L46 38L54 16L62 36L82 40L64 52L68 78L52 60L30 70L36 52L14 52Z" fill={`url(#${uid}-jet)`} stroke="#FEF3C7" strokeWidth="1.4" strokeLinejoin="round" />
+          <path d="M46 38L74 22L58 46" fill="#0F172A" fillOpacity="0.85" stroke="#BAE6FD" strokeWidth="1.2" />
+          <circle cx="62" cy="34" r="2.2" fill="#FDE68A" />
+        </svg>
+      );
+
+    case 'helicopter_vip':
+      return (
+        <svg viewBox="0 0 96 96" fill="none" className={className} aria-hidden="true">
+          <defs>
+            <radialGradient id={`${uid}-bg`} cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#F59E0B" stopOpacity="0.36" />
+              <stop offset="100%" stopColor="#78350F" stopOpacity="0" />
+            </radialGradient>
+            <linearGradient id={`${uid}-body`} x1="24" y1="34" x2="72" y2="64" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#FEF3C7" />
+              <stop offset="45%" stopColor="#F59E0B" />
+              <stop offset="100%" stopColor="#78350F" />
+            </linearGradient>
+          </defs>
+          <circle cx="48" cy="48" r="42" fill={`url(#${uid}-bg)`} />
+          <ellipse cx="52" cy="24" rx="34" ry="4.5" fill="#FDE68A" fillOpacity="0.25" stroke="#FEF3C7" strokeWidth="1.5" />
+          <path d="M52 24V34" stroke="#FDE68A" strokeWidth="3" strokeLinecap="round" />
+          <path d="M12 46L34 48L36 54L14 52L12 46Z" fill={`url(#${uid}-body)`} stroke="#FEF3C7" strokeWidth="1.2" />
+          <circle cx="14" cy="46" r="5" stroke="#FDE68A" strokeWidth="1.4" fill="#F59E0B" fillOpacity="0.25" />
+          <path d="M33 44C33 35 44 32 58 34C69 36 78 44 77 53C76 60 66 63 52 63C39 63 33 55 33 44Z" fill={`url(#${uid}-body)`} stroke="#FEF3C7" strokeWidth="1.5" />
+          <path d="M53 36C64 36 73 42 74 50H53V36Z" fill="#0F172A" stroke="#7DD3FC" strokeWidth="1.2" />
+          <path d="M38 71H74M46 63V71M64 63V71" stroke="#FCD34D" strokeWidth="2.6" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'palace':
+    case 'royal_castle':
+    case 'sovereign_empire':
+    case 'starlight_dome':
+    case 'floating_island':
+      return (
+        <svg viewBox="0 0 96 96" fill="none" className={className} aria-hidden="true">
+          <defs>
+            <radialGradient id={`${uid}-bg`} cx="50%" cy="46%" r="52%">
+              <stop offset="0%" stopColor="#FBBF24" stopOpacity="0.44" />
+              <stop offset="60%" stopColor="#A855F7" stopOpacity="0.18" />
+              <stop offset="100%" stopColor="#090D16" stopOpacity="0" />
+            </radialGradient>
+            <linearGradient id={`${uid}-gold`} x1="18" y1="16" x2="78" y2="80" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#FFFBEB" />
+              <stop offset="38%" stopColor="#FBBF24" />
+              <stop offset="85%" stopColor="#B45309" />
+              <stop offset="100%" stopColor="#78350F" />
+            </linearGradient>
+          </defs>
+          <circle cx="48" cy="48" r="44" fill={`url(#${uid}-bg)`} />
+          <rect x="15" y="38" width="11" height="38" rx="1.5" fill="#78350F" stroke="#FDE68A" strokeWidth="1.2" />
+          <path d="M14 38L20.5 24L27 38H14Z" fill={`url(#${uid}-gold)`} stroke="#FEF3C7" strokeWidth="1.1" />
+          <rect x="70" y="38" width="11" height="38" rx="1.5" fill="#78350F" stroke="#FDE68A" strokeWidth="1.2" />
+          <path d="M69 38L75.5 24L82 38H69Z" fill={`url(#${uid}-gold)`} stroke="#FEF3C7" strokeWidth="1.1" />
+          <path d="M31 42C31 27 39 20 48 16C57 20 65 27 65 42H31Z" fill={`url(#${uid}-gold)`} stroke="#FFFBEB" strokeWidth="1.4" />
+          <path d="M48 8V16" stroke="#FFFBEB" strokeWidth="2" strokeLinecap="round" />
+          <circle cx="48" cy="8" r="2.5" fill="#FEF08A" />
+          <rect x="26" y="42" width="44" height="34" rx="2" fill={`url(#${uid}-gold)`} stroke="#FEF3C7" strokeWidth="1.3" />
+          <path d="M40 76V57C40 52.5817 43.5817 49 48 49C52.4183 49 56 52.5817 56 57V76H40Z" fill="#0B0D14" stroke="#FDE68A" strokeWidth="1.4" />
+          <rect x="32" y="49" width="4" height="8" rx="2" fill="#FFFBEB" fillOpacity="0.8" />
+          <rect x="60" y="49" width="4" height="8" rx="2" fill="#FFFBEB" fillOpacity="0.8" />
+          <rect x="11" y="75" width="74" height="5" rx="2.5" fill="#FDE68A" stroke="#78350F" strokeWidth="1" />
+        </svg>
+      );
+
+    case 'golden_dragon':
+    case 'gold_phoenix':
+    case 'diamond_phoenix':
+      return (
+        <svg viewBox="0 0 96 96" fill="none" className={className} aria-hidden="true">
+          <defs>
+            <radialGradient id={`${uid}-bg`} cx="50%" cy="48%" r="52%">
+              <stop offset="0%" stopColor="#F97316" stopOpacity="0.45" />
+              <stop offset="100%" stopColor="#7F1D1D" stopOpacity="0" />
+            </radialGradient>
+            <linearGradient id={`${uid}-fire`} x1="12" y1="14" x2="82" y2="82" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#FEF08A" />
+              <stop offset="40%" stopColor="#F59E0B" />
+              <stop offset="100%" stopColor="#DC2626" />
+            </linearGradient>
+          </defs>
+          <circle cx="48" cy="48" r="44" fill={`url(#${uid}-bg)`} />
+          <path d="M10 26C24 22 36 28 44 40L24 52C14 44 10 35 10 26Z" fill={`url(#${uid}-fire)`} stroke="#FEF3C7" strokeWidth="1.3" />
+          <path d="M86 26C72 22 60 28 52 40L72 52C82 44 86 35 86 26Z" fill={`url(#${uid}-fire)`} stroke="#FEF3C7" strokeWidth="1.3" />
+          <path d="M40 30L48 12L56 30L52 68L48 84L44 68L40 30Z" fill={`url(#${uid}-fire)`} stroke="#FFFBEB" strokeWidth="1.4" strokeLinejoin="round" />
+          <path d="M42 26L34 15L45 21M54 26L62 15L51 21" stroke="#FEF08A" strokeWidth="1.8" strokeLinecap="round" />
+          <circle cx="45" cy="28" r="1.8" fill="#FEF08A" />
+          <circle cx="51" cy="28" r="1.8" fill="#FEF08A" />
+        </svg>
+      );
+
+    case 'blue_diamond':
+    case 'diamond_ring':
+    case 'diamond_heart':
+    case 'emerald_crest':
+      return (
+        <svg viewBox="0 0 96 96" fill="none" className={className} aria-hidden="true">
+          <defs>
+            <radialGradient id={`${uid}-bg`} cx="50%" cy="48%" r="52%">
+              <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.45" />
+              <stop offset="100%" stopColor="#0369A1" stopOpacity="0" />
+            </radialGradient>
+            <linearGradient id={`${uid}-gem`} x1="16" y1="16" x2="80" y2="82" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#F0F9FF" />
+              <stop offset="35%" stopColor="#7DD3FC" />
+              <stop offset="70%" stopColor="#0284C7" />
+              <stop offset="100%" stopColor="#1E3A8A" />
+            </linearGradient>
+          </defs>
+          <circle cx="48" cy="48" r="42" fill={`url(#${uid}-bg)`} />
+          <path d="M26 22H70L84 40L48 80L12 40L26 22Z" fill={`url(#${uid}-gem)`} stroke="#E0F2FE" strokeWidth="1.6" strokeLinejoin="round" />
+          <path d="M12 40H84M26 22L36 40L48 80L60 40L70 22M36 40L48 22L60 40" stroke="#FFFFFF" strokeOpacity="0.6" strokeWidth="1.2" strokeLinejoin="round" />
+          <path d="M76 16L78 21L83 23L78 25L76 30L74 25L69 23L74 21L76 16Z" fill="#FFFBEB" />
+        </svg>
+      );
+
+    case 'gold_trophy':
+    case 'crystal_cup':
+      return (
+        <svg viewBox="0 0 96 96" fill="none" className={className} aria-hidden="true">
+          <defs>
+            <radialGradient id={`${uid}-bg`} cx="50%" cy="45%" r="50%">
+              <stop offset="0%" stopColor="#FBBF24" stopOpacity="0.4" />
+              <stop offset="100%" stopColor="#92400E" stopOpacity="0" />
+            </radialGradient>
+            <linearGradient id={`${uid}-cup`} x1="22" y1="16" x2="74" y2="76" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#FFFBEB" />
+              <stop offset="35%" stopColor="#FCD34D" />
+              <stop offset="80%" stopColor="#D97706" />
+              <stop offset="100%" stopColor="#78350F" />
+            </linearGradient>
+          </defs>
+          <circle cx="48" cy="48" r="42" fill={`url(#${uid}-bg)`} />
+          <path d="M28 24C14 24 14 44 29 46M68 24C82 24 82 44 67 46" stroke="#FCD34D" strokeWidth="3.5" strokeLinecap="round" />
+          <path d="M28 18H68L63 48C61 57 55 62 48 62C41 62 35 57 33 48L28 18Z" fill={`url(#${uid}-cup)`} stroke="#FFFBEB" strokeWidth="1.5" strokeLinejoin="round" />
+          <path d="M48 62V74M32 74H64L67 80H29L32 74Z" fill={`url(#${uid}-cup)`} stroke="#FEF3C7" strokeWidth="1.4" strokeLinejoin="round" />
+          <path d="M48 28L51 35L58 36L53 41L54 48L48 44L42 48L43 41L38 36L45 35L48 28Z" fill="#FFFBEB" fillOpacity="0.85" />
+        </svg>
+      );
+
     default: {
       const MOTIF_CONFIG: Record<
         string,
@@ -386,7 +588,6 @@ export function GiftSvg({
         headphones_pro: { primary: '#38BDF8', secondary: '#1E3A8A', shape: 'music' },
         velvet_rose: { primary: '#F43F5E', secondary: '#881337', shape: 'heart' },
         mabkhara: { primary: '#F59E0B', secondary: '#78350F', shape: 'cup' },
-        crystal_cup: { primary: '#22D3EE', secondary: '#0E7490', shape: 'cup' },
         violin_classic: { primary: '#A855F7', secondary: '#581C87', shape: 'music' },
         magic_lamp: { primary: '#FBBF24', secondary: '#92400E', shape: 'flame' },
         desert_moon: { primary: '#818CF8', secondary: '#312E81', shape: 'orb' },
@@ -395,37 +596,20 @@ export function GiftSvg({
         gold_watch: { primary: '#FBBF24', secondary: '#92400E', shape: 'orb' },
         gold_compass: { primary: '#F59E0B', secondary: '#78350F', shape: 'orb' },
         gold_crescent: { primary: '#FDE047', secondary: '#A16207', shape: 'crown' },
-        gold_trophy: { primary: '#FBBF24', secondary: '#92400E', shape: 'cup' },
         arabian_horse: { primary: '#F59E0B', secondary: '#78350F', shape: 'wing' },
         gold_harp: { primary: '#FCD34D', secondary: '#B45309', shape: 'music' },
         gold_sword: { primary: '#FBBF24', secondary: '#78350F', shape: 'wing' },
         fireworks_gold: { primary: '#FB923C', secondary: '#9A3412', shape: 'flame' },
         gold_chest: { primary: '#FBBF24', secondary: '#78350F', shape: 'gem' },
-        gold_phoenix: { primary: '#F97316', secondary: '#9A3412', shape: 'wing' },
         sun_medallion: { primary: '#FDE047', secondary: '#B45309', shape: 'orb' },
-        blue_diamond: { primary: '#38BDF8', secondary: '#0369A1', shape: 'gem' },
-        diamond_ring: { primary: '#7DD3FC', secondary: '#0284C7', shape: 'gem' },
-        diamond_heart: { primary: '#F472B6', secondary: '#9D174D', shape: 'heart' },
-        crystal_chariot: { primary: '#38BDF8', secondary: '#075985', shape: 'vehicle' },
         sapphire_crown: { primary: '#818CF8', secondary: '#3730A3', shape: 'crown' },
         diamond_swan: { primary: '#E0F2FE', secondary: '#0284C7', shape: 'wing' },
-        emerald_crest: { primary: '#34D399', secondary: '#065F46', shape: 'gem' },
         diamond_wings: { primary: '#67E8F9', secondary: '#0E7490', shape: 'wing' },
         neon_guitar: { primary: '#C084FC', secondary: '#6B21A8', shape: 'music' },
         royal_throne: { primary: '#A78BFA', secondary: '#4C1D95', shape: 'crown' },
-        starlight_dome: { primary: '#38BDF8', secondary: '#1E3A8A', shape: 'castle' },
-        diamond_phoenix: { primary: '#22D3EE', secondary: '#155E75', shape: 'wing' },
-        golden_yacht: { primary: '#38BDF8', secondary: '#0369A1', shape: 'vehicle' },
-        private_jet: { primary: '#E0F2FE', secondary: '#0284C7', shape: 'wing' },
-        helicopter_vip: { primary: '#F59E0B', secondary: '#92400E', shape: 'vehicle' },
         royal_train: { primary: '#D97706', secondary: '#78350F', shape: 'vehicle' },
-        space_shuttle: { primary: '#A855F7', secondary: '#4C1D95', shape: 'flame' },
-        floating_island: { primary: '#10B981', secondary: '#065F46', shape: 'castle' },
-        golden_dragon: { primary: '#F59E0B', secondary: '#991B1B', shape: 'wing' },
-        royal_castle: { primary: '#C084FC', secondary: '#581C87', shape: 'castle' },
         celestial_planet: { primary: '#38BDF8', secondary: '#312E81', shape: 'orb' },
         imperial_fleet: { primary: '#FBBF24', secondary: '#78350F', shape: 'vehicle' },
-        sovereign_empire: { primary: '#FDE047', secondary: '#92400E', shape: 'castle' },
       };
 
       const cfg = MOTIF_CONFIG[giftId] ?? {
@@ -435,140 +619,141 @@ export function GiftSvg({
       };
 
       return (
-        <svg viewBox="0 0 80 80" fill="none" className={className} aria-hidden="true">
+        <svg viewBox="0 0 96 96" fill="none" className={className} aria-hidden="true">
           <defs>
             <radialGradient id={`${uid}-bg`} cx="50%" cy="48%" r="52%">
-              <stop offset="0%" stopColor={cfg.primary} stopOpacity="0.38" />
+              <stop offset="0%" stopColor={cfg.primary} stopOpacity="0.42" />
               <stop offset="100%" stopColor={cfg.secondary} stopOpacity="0" />
             </radialGradient>
-            <linearGradient id={`${uid}-grad`} x1="16" y1="16" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+            <linearGradient id={`${uid}-grad`} x1="16" y1="16" x2="80" y2="80" gradientUnits="userSpaceOnUse">
               <stop offset="0%" stopColor="#FFFBEB" />
-              <stop offset="38%" stopColor={cfg.primary} />
+              <stop offset="35%" stopColor={cfg.primary} />
               <stop offset="100%" stopColor={cfg.secondary} />
             </linearGradient>
           </defs>
-          <circle cx="40" cy="40" r="36" fill={`url(#${uid}-bg)`} />
+          <circle cx="48" cy="48" r="42" fill={`url(#${uid}-bg)`} />
 
           {cfg.shape === 'gem' && (
             <>
               <path
-                d="M24 22H56L66 36L40 64L14 36L24 22Z"
+                d="M28 24H68L80 42L48 78L16 42L28 24Z"
                 fill={`url(#${uid}-grad)`}
                 stroke="#FFFBEB"
-                strokeOpacity="0.7"
-                strokeWidth="1.5"
+                strokeOpacity="0.8"
+                strokeWidth="1.6"
                 strokeLinejoin="round"
               />
-              <path d="M14 36H66M24 22L32 36L40 64L48 36L56 22" stroke="#FFFFFF" strokeOpacity="0.45" strokeWidth="1.2" />
+              <path d="M16 42H80M28 24L38 42L48 78L58 42L68 24M38 42L48 24L58 42" stroke="#FFFFFF" strokeOpacity="0.55" strokeWidth="1.2" />
             </>
           )}
 
           {cfg.shape === 'cup' && (
             <>
               <path
-                d="M22 26H58L52 54C50 59 30 59 28 54L22 26Z"
+                d="M26 30H70L63 64C60 70 36 70 33 64L26 30Z"
                 fill={`url(#${uid}-grad)`}
                 stroke="#FEF3C7"
-                strokeWidth="1.5"
+                strokeWidth="1.6"
               />
-              <path d="M56 32C64 32 64 45 54 46" stroke={cfg.primary} strokeWidth="3" strokeLinecap="round" />
-              <path d="M29 61H51" stroke="#FDE68A" strokeWidth="3" strokeLinecap="round" />
-              <path d="M36 19C36 15 39 14 38 11M44 19C44 15 47 14 46 11" stroke="#FEF3C7" strokeOpacity="0.75" strokeWidth="1.8" strokeLinecap="round" />
+              <path d="M68 38C78 38 78 54 65 55" stroke={cfg.primary} strokeWidth="3.2" strokeLinecap="round" />
+              <path d="M35 73H61" stroke="#FDE68A" strokeWidth="3.2" strokeLinecap="round" />
+              <path d="M43 22C43 17 47 15 45 11M53 22C53 17 57 15 55 11" stroke="#FEF3C7" strokeOpacity="0.8" strokeWidth="1.8" strokeLinecap="round" />
             </>
           )}
 
           {cfg.shape === 'heart' && (
             <>
               <path
-                d="M40 63C40 63 15 47 15 30C15 21 21 16 29 16C34 16 38 19 40 24C42 19 46 16 51 16C59 16 65 21 65 30C65 47 40 63 40 63Z"
+                d="M48 76C48 76 18 57 18 35C18 24 26 18 35 18C41 18 46 22 48 28C50 22 55 18 61 18C70 18 78 24 78 35C78 57 48 76 48 76Z"
                 fill={`url(#${uid}-grad)`}
                 stroke="#FFF1F2"
-                strokeWidth="1.5"
+                strokeWidth="1.6"
               />
-              <circle cx="28" cy="27" r="3" fill="#FFFFFF" fillOpacity="0.65" />
+              <circle cx="33" cy="32" r="4" fill="#FFFFFF" fillOpacity="0.7" />
+              <path d="M66 14L68 18L72 20L68 22L66 26L64 22L60 20L64 18L66 14Z" fill="#FEF08A" />
             </>
           )}
 
           {cfg.shape === 'music' && (
             <>
-              <circle cx="27" cy="54" r="9" fill={`url(#${uid}-grad)`} stroke="#FEF3C7" strokeWidth="1.3" />
-              <circle cx="53" cy="48" r="9" fill={`url(#${uid}-grad)`} stroke="#FEF3C7" strokeWidth="1.3" />
-              <path d="M34 52V22L60 17V46" stroke={cfg.primary} strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
-              <path d="M34 29L60 24" stroke="#FEF3C7" strokeOpacity="0.75" strokeWidth="2.5" />
+              <circle cx="32" cy="65" r="11" fill={`url(#${uid}-grad)`} stroke="#FEF3C7" strokeWidth="1.5" />
+              <circle cx="64" cy="58" r="11" fill={`url(#${uid}-grad)`} stroke="#FEF3C7" strokeWidth="1.5" />
+              <path d="M41 62V26L73 19V55" stroke={cfg.primary} strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round" />
+              <path d="M41 35L73 28" stroke="#FEF3C7" strokeOpacity="0.85" strokeWidth="2.8" />
             </>
           )}
 
           {cfg.shape === 'wing' && (
             <>
-              <path d="M10 28L34 24L40 38L19 44L10 28Z" fill={`url(#${uid}-grad)`} stroke="#FFFBEB" strokeWidth="1.2" />
-              <path d="M70 24L46 24L40 38L61 44L70 24Z" fill={`url(#${uid}-grad)`} stroke="#FFFBEB" strokeWidth="1.2" />
-              <path d="M35 28L40 16L45 28L40 62L35 28Z" fill={cfg.primary} stroke="#FEF3C7" strokeWidth="1.2" />
+              <path d="M10 32L40 28L48 45L22 53L10 32Z" fill={`url(#${uid}-grad)`} stroke="#FFFBEB" strokeWidth="1.4" />
+              <path d="M86 28L56 28L48 45L74 53L86 28Z" fill={`url(#${uid}-grad)`} stroke="#FFFBEB" strokeWidth="1.4" />
+              <path d="M42 32L48 16L54 32L48 76L42 32Z" fill={cfg.primary} stroke="#FEF3C7" strokeWidth="1.4" />
             </>
           )}
 
           {cfg.shape === 'vehicle' && (
             <>
-              <ellipse cx="40" cy="58" rx="28" ry="4" fill="#020617" fillOpacity="0.65" />
+              <ellipse cx="48" cy="70" rx="34" ry="4.5" fill="#020617" fillOpacity="0.7" />
               <path
-                d="M12 46L22 33L46 29L66 38L70 48L14 50L12 46Z"
+                d="M14 55L26 39L55 34L80 45L84 58L16 60L14 55Z"
                 fill={`url(#${uid}-grad)`}
                 stroke="#FFFBEB"
-                strokeWidth="1.4"
+                strokeWidth="1.5"
                 strokeLinejoin="round"
               />
-              <path d="M26 36L35 31H49L56 36H26Z" fill="#0F172A" stroke="#E0F2FE" strokeOpacity="0.7" strokeWidth="1" />
-              <circle cx="25" cy="51" r="6" fill="#090D16" stroke="#FEF3C7" strokeWidth="2" />
-              <circle cx="55" cy="51" r="6" fill="#090D16" stroke="#FEF3C7" strokeWidth="2" />
+              <path d="M31 43L42 36H59L68 43H31Z" fill="#0F172A" stroke="#E0F2FE" strokeOpacity="0.8" strokeWidth="1.1" />
+              <circle cx="30" cy="61" r="7.5" fill="#090D16" stroke="#FEF3C7" strokeWidth="2.2" />
+              <circle cx="66" cy="61" r="7.5" fill="#090D16" stroke="#FEF3C7" strokeWidth="2.2" />
             </>
           )}
 
           {cfg.shape === 'crown' && (
             <>
               <path
-                d="M15 54L19 25L31 39L40 18L49 39L61 25L65 54H15Z"
+                d="M18 64L23 30L37 46L48 21L59 46L73 30L78 64H18Z"
                 fill={`url(#${uid}-grad)`}
                 stroke="#FEF3C7"
-                strokeWidth="1.5"
+                strokeWidth="1.6"
                 strokeLinejoin="round"
               />
-              <rect x="16" y="56" width="48" height="6" rx="3" fill={cfg.primary} stroke="#FEF3C7" strokeWidth="1.2" />
-              <circle cx="40" cy="17" r="3" fill="#FFFBEB" />
+              <rect x="19" y="67" width="58" height="7" rx="3.5" fill={cfg.primary} stroke="#FEF3C7" strokeWidth="1.3" />
+              <circle cx="48" cy="20" r="3.5" fill="#FFFBEB" />
             </>
           )}
 
           {cfg.shape === 'flame' && (
             <>
               <path
-                d="M41 12C41 12 58 26 58 43C58 55 49 64 40 64C30 64 22 55 22 43C22 32 30 23 36 19C35 26 38 30 41 31C39 24 41 12 41 12Z"
+                d="M49 14C49 14 70 31 70 52C70 66 59 78 48 78C36 78 26 66 26 52C26 38 36 28 43 22C42 31 46 36 49 37C47 29 49 14 49 14Z"
                 fill={`url(#${uid}-grad)`}
                 stroke="#FEF3C7"
-                strokeWidth="1.4"
+                strokeWidth="1.5"
                 strokeLinejoin="round"
               />
-              <circle cx="40" cy="48" r="6" fill="#FFFBEB" fillOpacity="0.7" />
+              <circle cx="48" cy="58" r="7.5" fill="#FFFBEB" fillOpacity="0.75" />
             </>
           )}
 
           {cfg.shape === 'orb' && (
             <>
-              <circle cx="40" cy="40" r="21" fill={`url(#${uid}-grad)`} stroke="#FEF3C7" strokeWidth="1.5" />
-              <ellipse cx="40" cy="40" rx="29" ry="8" transform="rotate(-18 40 40)" stroke="#FFFBEB" strokeOpacity="0.65" strokeWidth="1.8" />
-              <circle cx="33" cy="33" r="4" fill="#FFFFFF" fillOpacity="0.6" />
+              <circle cx="48" cy="48" r="25" fill={`url(#${uid}-grad)`} stroke="#FEF3C7" strokeWidth="1.6" />
+              <ellipse cx="48" cy="48" rx="35" ry="10" transform="rotate(-18 48 48)" stroke="#FFFBEB" strokeOpacity="0.7" strokeWidth="2" />
+              <circle cx="39" cy="39" r="5" fill="#FFFFFF" fillOpacity="0.65" />
             </>
           )}
 
           {cfg.shape === 'castle' && (
             <>
-              <rect x="16" y="34" width="7" height="27" rx="1" fill={cfg.secondary} stroke="#FDE68A" strokeWidth="1" />
-              <path d="M16 34L19.5 27L23 34H16Z" fill={cfg.primary} />
-              <rect x="57" y="34" width="7" height="27" rx="1" fill={cfg.secondary} stroke="#FDE68A" strokeWidth="1" />
-              <path d="M57 34L60.5 27L64 34H57Z" fill={cfg.primary} />
-              <path d="M27 36C27 24 34 18 40 16C46 18 53 24 53 36H27Z" fill={`url(#${uid}-grad)`} stroke="#FEF3C7" strokeWidth="1.2" />
-              <path d="M40 10V16" stroke="#FEF3C7" strokeWidth="1.8" strokeLinecap="round" />
-              <circle cx="40" cy="10" r="1.8" fill="#FEF3C7" />
-              <rect x="22" y="36" width="36" height="25" rx="2" fill={`url(#${uid}-grad)`} stroke="#FEF3C7" strokeWidth="1.2" />
-              <path d="M34 61V48C34 44.6863 36.6863 42 40 42C43.3137 42 46 44.6863 46 48V61H34Z" fill="#07080D" stroke="#FDE68A" strokeWidth="1.2" />
-              <rect x="13" y="61" width="54" height="3.5" rx="1.75" fill="#FDE68A" fillOpacity="0.7" />
+              <rect x="19" y="41" width="9" height="33" rx="1" fill={cfg.secondary} stroke="#FDE68A" strokeWidth="1.1" />
+              <path d="M19 41L23.5 32L28 41H19Z" fill={cfg.primary} />
+              <rect x="68" y="41" width="9" height="33" rx="1" fill={cfg.secondary} stroke="#FDE68A" strokeWidth="1.1" />
+              <path d="M68 41L72.5 32L77 41H68Z" fill={cfg.primary} />
+              <path d="M32 43C32 29 40 22 48 19C56 22 64 29 64 43H32Z" fill={`url(#${uid}-grad)`} stroke="#FEF3C7" strokeWidth="1.3" />
+              <path d="M48 12V19" stroke="#FEF3C7" strokeWidth="2" strokeLinecap="round" />
+              <circle cx="48" cy="12" r="2" fill="#FEF3C7" />
+              <rect x="27" y="43" width="42" height="31" rx="2" fill={`url(#${uid}-grad)`} stroke="#FEF3C7" strokeWidth="1.3" />
+              <path d="M41 74V58C41 54.134 44.134 51 48 51C51.866 51 55 54.134 55 58V74H41Z" fill="#07080D" stroke="#FDE68A" strokeWidth="1.3" />
+              <rect x="15" y="74" width="66" height="4" rx="2" fill="#FDE68A" fillOpacity="0.75" />
             </>
           )}
         </svg>
@@ -579,6 +764,10 @@ export function GiftSvg({
 
 import type { ActiveComboBanner, ActiveVipShowcase } from '../utils/giftQueue';
 import { scheduleGiftSfx } from '../utils/giftAudio';
+import {
+  detectGiftMediaOrientation,
+  getGiftShowcaseMaskStyle,
+} from '../utils/giftMediaLayout';
 
 interface Particle {
   x: number;
@@ -639,8 +828,19 @@ export function GiftCelebrationOverlay({
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const videoCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [videoDims, setVideoDims] = useState<{ width: number; height: number } | null>(null);
+  const [imageDims, setImageDims] = useState<{ width: number; height: number } | null>(null);
+  const [imageFailed, setImageFailed] = useState(false);
 
-  // Sync VIP video mute/volume & autoplay fallback when a video gift is active
+  useEffect(() => {
+    setVideoDims(null);
+    setImageDims(null);
+    setImageFailed(false);
+  }, [activeVip?.event.id, activeVip?.startedAt, activeVip?.videoUrl, activeVip?.event.gift.imageUrl]);
+
+  // Sync VIP video mute/volume, autoplay fallback & high-quality canvas frame blitting
+  // (Drawing into canvas prevents mobile browser Video Assistant blue overlay buttons while keeping crisp native quality)
   useEffect(() => {
     const el = videoRef.current;
     if (!el || !activeVip?.videoUrl) return;
@@ -655,6 +855,41 @@ export function GiftCelebrationOverlay({
         }
       });
     }
+
+    let rafId = 0;
+    let reportedDims = false;
+    const renderFrame = () => {
+      const targetCanvas = videoCanvasRef.current;
+      if (targetCanvas && el.readyState >= 2 && el.videoWidth > 0 && el.videoHeight > 0) {
+        if (!reportedDims) {
+          reportedDims = true;
+          setVideoDims((prev) =>
+            prev && prev.width === el.videoWidth && prev.height === el.videoHeight
+              ? prev
+              : { width: el.videoWidth, height: el.videoHeight }
+          );
+        }
+        if (targetCanvas.width !== el.videoWidth || targetCanvas.height !== el.videoHeight) {
+          targetCanvas.width = el.videoWidth;
+          targetCanvas.height = el.videoHeight;
+        }
+        const ctx = targetCanvas.getContext('2d');
+        if (ctx) {
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
+          ctx.drawImage(el, 0, 0, targetCanvas.width, targetCanvas.height);
+        }
+      }
+      if (!el.ended) {
+        rafId = requestAnimationFrame(renderFrame);
+      }
+    };
+    rafId = requestAnimationFrame(renderFrame);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+    };
   }, [
     activeVip?.event.id,
     activeVip?.startedAt,
@@ -801,8 +1036,6 @@ export function GiftCelebrationOverlay({
       ? 'هدية ملكية فاخرة'
       : 'إهداء مميز';
 
-  const durationSec = activeVip ? Math.max(1, activeVip.durationMs / 1000) : 4.5;
-
   const getVipMedallionInitial = () => {
     if (!activeVip || preferences.reducedEffects) {
       return { scale: 0.9, opacity: 0 };
@@ -816,61 +1049,51 @@ export function GiftCelebrationOverlay({
     return { scale: 0.3, y: 45, opacity: 0, rotate: -14 };
   };
 
+  const videoOrientation = videoDims
+    ? detectGiftMediaOrientation(videoDims.width, videoDims.height)
+    : 'landscape';
+
+  const safeCustomImageUrl = activeVip?.videoUrl
+    ? null
+    : sanitizeDisplayMediaUrl(activeVip?.event.gift.imageUrl);
+  const showCustomImageShowcase = Boolean(safeCustomImageUrl && !imageFailed);
+  const imageOrientation = imageDims
+    ? detectGiftMediaOrientation(imageDims.width, imageDims.height)
+    : 'landscape';
+
+  const isPortraitMedia =
+    (Boolean(activeVip?.videoUrl) && videoOrientation === 'portrait') ||
+    (showCustomImageShowcase && imageOrientation === 'portrait');
+
   return (
     <>
-      {/* Full-Screen Phone-Viewport Transparent-Blend Video Layer (sits over lower chat-takeover stage while glowing softly beneath top mics) */}
-      <AnimatePresence>
-        {activeVip?.videoUrl && (
-          <motion.div
-            key={`vip-video_${activeVip.event.id}_${activeVip.startedAt}`}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.35 }}
-            className="pointer-events-none fixed inset-0 m-auto z-[65] flex h-full w-full max-w-[430px] items-center justify-center overflow-hidden pt-[220px] pb-[112px] mix-blend-screen md:h-[min(860px,calc(100dvh-2rem))] md:rounded-[2.25rem]"
-          >
-            <video
-              ref={videoRef}
-              key={`${activeVip.videoUrl}_${activeVip.startedAt}`}
-              src={activeVip.videoUrl}
-              autoPlay
-              playsInline
-              muted={preferences.sfxMuted}
-              preload="auto"
-              onEnded={() => onSkipVip?.()}
-              data-testid="vip-gift-video"
-              className="pointer-events-none w-full aspect-video scale-[1.16] brightness-[0.78] contrast-[1.85] saturate-125 [mask-image:linear-gradient(to_bottom,transparent_0%,black_14%,black_86%,transparent_100%)]"
-            />
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/* Headless light-gift SFX cues (gifts render directly inside the room chat stream) */}
+      {activeBanners.map((banner) => (
+        <ComboBannerAudioEffect
+          key={banner.key}
+          banner={banner}
+          preferences={preferences}
+        />
+      ))}
 
+      {/* Layer A (z-[35]): Orientation-Adaptive Media & Particles (sits below z-[40] room header & mics so mics are never obscured) */}
       <div
-        className="pointer-events-none fixed inset-0 m-auto z-[70] h-full w-full max-w-[430px] overflow-hidden md:h-[min(860px,calc(100dvh-2rem))] md:rounded-[2.25rem]"
-        aria-live="polite"
+        className="pointer-events-none fixed inset-0 m-auto z-[35] h-full w-full max-w-[430px] overflow-hidden md:h-[min(860px,calc(100dvh-2rem))] md:rounded-[2.25rem]"
+        aria-hidden="true"
       >
-        {/* Headless light-gift SFX cues (gifts render directly inside the room chat stream) */}
-        {activeBanners.map((banner) => (
-          <ComboBannerAudioEffect
-            key={banner.key}
-            banner={banner}
-            preferences={preferences}
-          />
-        ))}
-
-        {/* Lane B: Non-blocking VIP Cinematic Showcase */}
         <AnimatePresence>
           {activeVip && (
             <motion.div
-              key={`${activeVip.event.id}_${activeVip.startedAt}`}
+              key={`vip-media_${activeVip.event.id}_${activeVip.startedAt}`}
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.25 }}
-              role="status"
-              aria-live="polite"
-              data-testid="gift-celebration-banner"
-              className="pointer-events-none absolute inset-0 overflow-hidden bg-transparent px-4"
+              className={`pointer-events-none absolute inset-0 overflow-hidden ${
+                activeVip.videoUrl && videoOrientation !== 'portrait'
+                  ? 'bg-[#070511]/35'
+                  : 'bg-transparent'
+              }`}
             >
               {/* Particle Canvas (disabled automatically for video gifts or reducedEffects mode) */}
               {!activeVip.videoUrl && !preferences.reducedEffects && (
@@ -881,118 +1104,98 @@ export function GiftCelebrationOverlay({
                 />
               )}
 
-              {/* Lower-Stage Spotlight Cone (keeps top mics bright & crisp while illuminating the gift takeover zone) */}
+              {/* Subtle ambient radial illumination focused on center-lower stage */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 top-[256px] bottom-[108px]"
+                className="pointer-events-none absolute inset-0"
                 style={{
-                  background: `radial-gradient(circle at 50% 42%, ${activeVip.event.gift.accentHex}2A 0%, rgba(245,158,11,0.10) 34%, transparent 72%)`,
+                  background: `radial-gradient(circle at 50% 58%, ${activeVip.event.gift.accentHex}24 0%, rgba(245,158,11,0.08) 38%, transparent 74%)`,
                 }}
               />
 
-              {/* Optional Skip & Queue Pill (only the button captures pointer events) */}
-              <div className="pointer-events-none absolute bottom-[116px] left-1/2 z-30 flex -translate-x-1/2 items-center gap-2">
-                {vipQueueCount > 0 && (
-                  <span className="rounded-xl border border-amber-300/40 bg-[#131029]/95 px-3 py-2 text-xs font-semibold text-amber-200 backdrop-blur-md shadow-lg">
-                    <span className="font-mono-num">+{vipQueueCount}</span> في الطابور
-                  </span>
-                )}
-                {onSkipVip && (
-                  <button
-                    type="button"
-                    onClick={onSkipVip}
-                    data-testid="skip-vip-gift-btn"
-                    aria-label="تخطي العرض السينمائي"
-                    className="pointer-events-auto inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-200/20 bg-[#161230]/95 px-3.5 py-1.5 text-xs font-medium text-slate-100 shadow-lg backdrop-blur-md hover:bg-[#211C42]"
-                  >
-                    <X className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>تخطي العرض</span>
-                  </button>
-                )}
-              </div>
-
               {activeVip.videoUrl ? (
-                /* Full-Screen Phone Video HUD: sits cleanly inside the chat-takeover stage below top mics */
-                <>
-                  <motion.div
-                    initial={{ opacity: 0, y: -12 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: 0.08, duration: 0.3 }}
-                    className="pointer-events-none absolute top-[274px] left-1/2 z-20 inline-flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-amber-300/40 bg-[#131029]/95 px-3.5 py-1.5 text-[11px] font-semibold tracking-wide text-amber-200 shadow-lg backdrop-blur-md"
-                  >
-                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
-                    <span>{activeVip.event.gift.name}</span>
-                    {activeVip.event.quantity > 1 && (
-                      <span className="font-mono-num text-white">×{activeVip.event.quantity}</span>
-                    )}
-                    <span aria-hidden="true" className="text-slate-500">·</span>
-                    <span className="text-amber-300">
-                      <span className="font-mono-num">
-                        +{activeVip.event.totalCoins.toLocaleString('en-US')}
-                      </span>{' '}
-                      عملة
-                    </span>
-                  </motion.div>
-
-                  <motion.div
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: 0.2, duration: 0.35 }}
-                    className="studio-panel pointer-events-none absolute bottom-[164px] left-1/2 z-20 w-[calc(100%-2rem)] -translate-x-1/2 overflow-hidden rounded-2xl p-3 shadow-[0_16px_38px_rgba(4,2,15,0.92)] backdrop-blur-md"
-                  >
-                    <div className="flex items-center justify-between gap-2.5">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Avatar
-                          src={activeVip.event.senderAvatar}
-                          name={activeVip.event.senderName}
-                          size="sm"
-                        />
-                        <div className="min-w-0 text-right">
-                          <p className="text-[10px] text-slate-400">المُهدي</p>
-                          <p className="truncate text-xs font-bold text-white">
-                            {activeVip.event.senderName}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-1 flex-col items-center px-1.5">
-                        <span className="text-[10px] font-semibold text-amber-400">أهدى إلى</span>
-                        <div className="mt-1 h-0.5 w-full bg-gradient-to-l from-amber-500/20 via-amber-400 to-amber-500/20" />
-                      </div>
-
-                      <div className="flex items-center gap-2 min-w-0">
-                        <div className="min-w-0 text-left">
-                          <p className="text-[10px] text-slate-400">المُستلم</p>
-                          <p className="truncate text-xs font-bold text-amber-300">
-                            {activeVip.event.recipientName}
-                          </p>
-                        </div>
-                        <Avatar
-                          src={activeVip.event.recipientAvatar}
-                          name={activeVip.event.recipientName}
-                          size="sm"
-                          isSpeaking
-                        />
-                      </div>
-                    </div>
-
-                    <motion.div
-                      initial={{ scaleX: 1 }}
-                      animate={{ scaleX: 0 }}
-                      transition={{ duration: durationSec, ease: 'linear' }}
-                      className="mt-2.5 h-0.5 w-full origin-right bg-gradient-to-l from-amber-500 via-amber-300 to-amber-500"
-                    />
-                  </motion.div>
-                </>
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                  <canvas
+                    ref={videoCanvasRef}
+                    data-testid="vip-gift-video"
+                    data-orientation={videoOrientation}
+                    aria-hidden="true"
+                    style={{
+                      ...(videoDims
+                        ? { aspectRatio: `${videoDims.width} / ${videoDims.height}` }
+                        : {}),
+                      ...getGiftShowcaseMaskStyle(videoOrientation),
+                    }}
+                    className={
+                      videoOrientation === 'portrait'
+                        ? 'pointer-events-none h-full w-full object-contain'
+                        : videoOrientation === 'landscape'
+                          ? 'pointer-events-none w-full h-auto max-h-full object-contain saturate-[1.06] drop-shadow-[0_18px_48px_rgba(0,0,0,0.8)]'
+                          : 'pointer-events-none max-h-[82%] max-w-[92%] w-auto h-auto object-contain saturate-[1.06]'
+                    }
+                  />
+                  <video
+                    ref={videoRef}
+                    key={`${activeVip.videoUrl}_${activeVip.startedAt}`}
+                    src={activeVip.videoUrl}
+                    autoPlay
+                    playsInline
+                    disablePictureInPicture
+                    disableRemotePlayback
+                    controls={false}
+                    tabIndex={-1}
+                    aria-hidden="true"
+                    muted={preferences.sfxMuted}
+                    preload="auto"
+                    onLoadedMetadata={(e) => {
+                      const el = e.currentTarget;
+                      if (el.videoWidth > 0 && el.videoHeight > 0) {
+                        setVideoDims({ width: el.videoWidth, height: el.videoHeight });
+                      }
+                    }}
+                    onEnded={() => onSkipVip?.()}
+                    className="pointer-events-none fixed bottom-0 right-0 h-[2px] w-[2px] opacity-[0.001]"
+                  />
+                </div>
+              ) : showCustomImageShowcase && safeCustomImageUrl ? (
+                /* Custom Uploaded Gift Image: portrait fades transparently at top so mics remain crystal clear */
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                  <motion.img
+                    src={safeCustomImageUrl}
+                    alt={activeVip.event.gift.name}
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    data-testid="vip-gift-image"
+                    data-orientation={imageOrientation}
+                    style={getGiftShowcaseMaskStyle(imageOrientation)}
+                    onLoad={(e) => {
+                      const img = e.currentTarget;
+                      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                        setImageDims({ width: img.naturalWidth, height: img.naturalHeight });
+                      }
+                    }}
+                    onError={() => setImageFailed(true)}
+                    initial={preferences.reducedEffects ? { opacity: 0 } : { opacity: 0, scale: 0.94 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
+                    className={
+                      imageOrientation === 'portrait'
+                        ? 'pointer-events-none h-full w-full object-contain drop-shadow-[0_24px_56px_rgba(0,0,0,0.8)]'
+                        : imageOrientation === 'landscape'
+                          ? 'pointer-events-none w-full h-auto max-h-full object-contain drop-shadow-[0_24px_56px_rgba(0,0,0,0.8)]'
+                          : 'pointer-events-none max-h-[64%] max-w-[88%] w-auto h-auto object-contain drop-shadow-[0_24px_56px_rgba(245,158,11,0.35)]'
+                    }
+                  />
+                </div>
               ) : (
-                /* Standard VIP Medallion Stage: fills the chat-takeover zone cleanly below top mics */
-                <div className="pointer-events-none absolute inset-x-0 top-[266px] bottom-[162px] z-10 flex flex-col items-center justify-center px-4 text-center">
+                /* Sculpted High-Detail SVG Showcase: free-floating unboxed artwork below speaker seats */
+                <div className="pointer-events-none absolute inset-x-0 top-[252px] bottom-[148px] z-10 flex flex-col items-center justify-center px-4 text-center">
                   {/* Tier Ribbon */}
                   <motion.div
                     initial={{ opacity: 0, y: -12 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: 0.08, duration: 0.3 }}
-                    className="mb-2.5 inline-flex items-center gap-2 rounded-full border border-amber-400/30 bg-[#0A0D16]/95 px-3.5 py-1 text-[11px] font-semibold tracking-wide text-amber-300 shadow-lg"
+                    className="mb-3 inline-flex items-center gap-2 rounded-full border border-amber-400/30 bg-[#0A0D16]/90 px-3.5 py-1 text-[11px] font-semibold tracking-wide text-amber-300 shadow-lg backdrop-blur-md"
                   >
                     <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>{tierTitle}</span>
@@ -1005,22 +1208,22 @@ export function GiftCelebrationOverlay({
                     </span>
                   </motion.div>
 
-                  {/* Expanding Shockwave + Choreographed Gift Medallion */}
-                  <div className="relative flex h-44 w-44 items-center justify-center">
+                  {/* Expanding Shockwave + Unboxed High-Detail Gift Artwork */}
+                  <div className="relative flex h-48 w-48 items-center justify-center">
                     {!preferences.reducedEffects && (
                       <>
                         <motion.div
                           initial={{ scale: 0.4, opacity: 0.85 }}
-                          animate={{ scale: 1.5, opacity: 0 }}
-                          transition={{ duration: 1.2, ease: [0.16, 1, 0.3, 1] }}
-                          className="absolute inset-4 rounded-full border-2"
+                          animate={{ scale: 1.55, opacity: 0 }}
+                          transition={{ duration: 1.25, ease: [0.16, 1, 0.3, 1] }}
+                          className="absolute inset-2 rounded-full border-2"
                           style={{ borderColor: activeVip.event.gift.accentHex }}
                           aria-hidden="true"
                         />
                         <motion.div
                           initial={{ scale: 0.7, opacity: 0.65 }}
-                          animate={{ scale: 1.32, opacity: 0 }}
-                          transition={{ duration: 1.35, delay: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                          animate={{ scale: 1.38, opacity: 0 }}
+                          transition={{ duration: 1.4, delay: 0.16, ease: [0.16, 1, 0.3, 1] }}
                           className="absolute inset-6 rounded-full border border-amber-300/60"
                           aria-hidden="true"
                         />
@@ -1035,22 +1238,13 @@ export function GiftCelebrationOverlay({
                         stiffness: activeVip.motionType === 'soar_arc' ? 190 : 220,
                         damping: 18,
                       }}
-                      className="relative flex h-36 w-36 items-center justify-center overflow-hidden rounded-full border border-white/15 bg-gradient-to-b from-white/[0.12] to-[#0B0D14]/95 shadow-[0_24px_80px_-12px_rgba(245,158,11,0.45)]"
+                      className="relative flex items-center justify-center"
                     >
-                      {!preferences.reducedEffects && (
-                        <motion.div
-                          initial={{ x: '-140%' }}
-                          animate={{ x: '240%' }}
-                          transition={{ duration: 1.1, delay: 0.25, ease: [0.16, 1, 0.3, 1] }}
-                          className="pointer-events-none absolute inset-0 w-1/2 skew-x-[-22deg] bg-gradient-to-r from-transparent via-white/25 to-transparent"
-                          aria-hidden="true"
-                        />
-                      )}
                       <GiftSvg
                         giftId={activeVip.event.gift.id}
                         imageUrl={activeVip.event.gift.imageUrl}
                         alt={activeVip.event.gift.name}
-                        className="h-28 w-28 drop-shadow-2xl"
+                        className="h-44 w-44 drop-shadow-[0_24px_48px_rgba(245,158,11,0.45)]"
                       />
                     </motion.div>
                   </div>
@@ -1060,7 +1254,7 @@ export function GiftCelebrationOverlay({
                     initial={{ opacity: 0, y: 14 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: 0.16, duration: 0.32 }}
-                    className="mt-1.5 flex items-center justify-center gap-2.5"
+                    className="mt-2 flex items-center justify-center gap-2.5"
                   >
                     <h2 className="font-display text-2xl font-extrabold text-white drop-shadow">
                       {activeVip.event.gift.name}
@@ -1071,60 +1265,80 @@ export function GiftCelebrationOverlay({
                       </span>
                     )}
                   </motion.div>
-
-                  {/* Sender -> Recipient Spotlight Card */}
-                  <motion.div
-                    initial={{ opacity: 0, y: 18 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: 0.24, duration: 0.32 }}
-                    className="studio-panel relative mt-3 w-full max-w-md overflow-hidden rounded-2xl p-3.5 shadow-[0_16px_38px_rgba(0,0,0,0.9)]"
-                  >
-                    <div className="flex items-center justify-between gap-2.5">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Avatar
-                          src={activeVip.event.senderAvatar}
-                          name={activeVip.event.senderName}
-                          size="sm"
-                        />
-                        <div className="min-w-0 text-right">
-                          <p className="text-[10px] text-slate-400">المُهدي</p>
-                          <p className="truncate text-xs font-bold text-white">
-                            {activeVip.event.senderName}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-1 flex-col items-center px-1.5">
-                        <span className="text-[10px] font-semibold text-amber-400">أهدى إلى</span>
-                        <div className="mt-1 h-0.5 w-full bg-gradient-to-l from-amber-500/20 via-amber-400 to-amber-500/20" />
-                      </div>
-
-                      <div className="flex items-center gap-2 min-w-0">
-                        <div className="min-w-0 text-left">
-                          <p className="text-[10px] text-slate-400">المُستلم</p>
-                          <p className="truncate text-xs font-bold text-amber-300">
-                            {activeVip.event.recipientName}
-                          </p>
-                        </div>
-                        <Avatar
-                          src={activeVip.event.recipientAvatar}
-                          name={activeVip.event.recipientName}
-                          size="sm"
-                          isSpeaking
-                        />
-                      </div>
-                    </div>
-
-                    {/* Cinematic Progress Line */}
-                    <motion.div
-                      initial={{ scaleX: 1 }}
-                      animate={{ scaleX: 0 }}
-                      transition={{ duration: durationSec, ease: 'linear' }}
-                      className="mt-2.5 h-0.5 w-full origin-right bg-gradient-to-l from-amber-500 via-amber-300 to-amber-500"
-                    />
-                  </motion.div>
                 </div>
               )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* Layer B (z-[45]): Non-blocking Bottom Gift Title Badge & Skip Controls (above mics, below z-50 modals) */}
+      <div
+        className="pointer-events-none fixed inset-0 m-auto z-[45] h-full w-full max-w-[430px] overflow-hidden md:h-[min(860px,calc(100dvh-2rem))] md:rounded-[2.25rem]"
+        aria-live="polite"
+      >
+        <AnimatePresence>
+          {activeVip && (
+            <motion.div
+              key={`${activeVip.event.id}_${activeVip.startedAt}`}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.25 }}
+              role="status"
+              aria-live="polite"
+              data-testid="gift-celebration-banner"
+              className="pointer-events-none absolute inset-0 overflow-hidden bg-transparent"
+            >
+              {(activeVip.videoUrl || showCustomImageShowcase) && (
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.08, duration: 0.3 }}
+                  data-testid="vip-gift-title-badge"
+                  className={`pointer-events-none absolute left-1/2 z-20 inline-flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-amber-300/40 bg-[#131029]/88 px-3.5 py-1.5 text-[11px] font-semibold tracking-wide text-amber-200 shadow-lg backdrop-blur-md ${
+                    isPortraitMedia ? 'bottom-[62px]' : 'bottom-[154px]'
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+                  <span>{activeVip.event.gift.name}</span>
+                  {activeVip.event.quantity > 1 && (
+                    <span className="font-mono-num text-white">×{activeVip.event.quantity}</span>
+                  )}
+                  <span aria-hidden="true" className="text-slate-500">·</span>
+                  <span className="text-amber-300">
+                    <span className="font-mono-num">
+                      +{activeVip.event.totalCoins.toLocaleString('en-US')}
+                    </span>{' '}
+                    عملة
+                  </span>
+                </motion.div>
+              )}
+
+              {/* Optional Skip & Queue Controls (anchored cleanly at bottom, never covering mics) */}
+              <div
+                className={`pointer-events-none absolute left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 ${
+                  isPortraitMedia ? 'bottom-5' : 'bottom-[104px]'
+                }`}
+              >
+                {vipQueueCount > 0 && (
+                  <span className="rounded-xl border border-amber-300/40 bg-[#131029]/95 px-3 py-2 text-xs font-semibold text-amber-200 backdrop-blur-md shadow-lg">
+                    <span className="font-mono-num">+{vipQueueCount}</span> في الطابور
+                  </span>
+                )}
+                {onSkipVip && (
+                  <button
+                    type="button"
+                    onClick={onSkipVip}
+                    data-testid="skip-vip-gift-btn"
+                    aria-label="تخطي العرض السينمائي"
+                    className="pointer-events-auto inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-200/20 bg-[#161230]/92 px-3.5 py-1.5 text-xs font-medium text-slate-100 shadow-lg backdrop-blur-md hover:bg-[#211C42]"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>تخطي العرض</span>
+                  </button>
+                )}
+              </div>
             </motion.div>
           )}
         </AnimatePresence>

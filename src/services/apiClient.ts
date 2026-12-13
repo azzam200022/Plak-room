@@ -46,6 +46,8 @@ export interface BootstrapResponse {
   directMessages: DirectMessage[];
   notifications: AppNotification[];
   activeGamesByRoom: Record<string, RoomGameState>;
+  deletedRoomIds?: string[];
+  deletedGiftIds?: string[];
 }
 
 export function fetchBootstrap(uid: string): Promise<BootstrapResponse> {
@@ -374,4 +376,49 @@ export async function uploadAdminMediaApi(
     throw new Error(data.error || 'تعذر رفع الملف إلى الخادم.');
   }
   return { ok: true, url: data.url };
+}
+
+export function hydratePersistenceApi(
+  uid: string,
+  payload: {
+    rooms: VoiceRoom[];
+    giftCatalog: GiftItem[];
+    deletedRoomIds: string[];
+    deletedGiftIds: string[];
+  }
+) {
+  return apiFetch<{
+    ok: true;
+    changedRooms: boolean;
+    changedCatalog: boolean;
+    rooms: VoiceRoom[];
+    giftCatalog: GiftItem[];
+    allGiftCatalog: GiftItem[];
+    missingMediaUrls: string[];
+  }>('/api/persistence/hydrate', uid, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function hydrateGiftMediaApi(
+  uid: string,
+  mediaUrl: string,
+  mimeType: string,
+  bytes: ArrayBuffer
+): Promise<{ ok: true; url: string }> {
+  const res = await fetch('/api/persistence/hydrate-media', {
+    method: 'POST',
+    headers: {
+      'Content-Type': mimeType,
+      'x-sawtna-uid': uid,
+      'x-media-url': mediaUrl,
+    },
+    body: bytes,
+  });
+  const data = (await res.json()) as { ok?: boolean; url?: string; error?: string };
+  if (!res.ok || data.ok === false) {
+    throw new Error(data.error || 'تعذر استعادة ملف الهدية.');
+  }
+  return { ok: true, url: data.url || mediaUrl };
 }

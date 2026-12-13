@@ -52,7 +52,7 @@
     },
     "VoiceRoom": {
       "title": "VoiceRoom",
-      "description": "Voice & social room with category, privacy, language, seat count, background theme, and host info.",
+      "description": "Voice & social room with category, privacy, language, seat count, level, background theme, and host info.",
       "type": "object",
       "properties": {
         "roomNumber": { "type": "number" },
@@ -66,9 +66,16 @@
         "hasPassword": { "type": "boolean" },
         "language": { "type": "string", "enum": ["ar", "en", "mixed"] },
         "isFeatured": { "type": "boolean" },
+        "isLiveBroadcast": { "type": "boolean" },
         "hostId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "hostName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "hostAvatar": { "type": "string", "maxLength": 500 },
         "maxSeats": { "type": "number" },
+        "roomLevel": { "type": "number" },
+        "roomXp": { "type": "number" },
+        "maxListeners": { "type": "number" },
+        "micAccessMode": { "type": "string", "enum": ["open", "request_only"] },
+        "isPermanent": { "type": "boolean" },
         "status": { "type": "string", "enum": ["live", "ended"] },
         "listenerCount": { "type": "number" },
         "giftCoinsTotal": { "type": "number" },
@@ -79,7 +86,7 @@
     },
     "RoomSeat": {
       "title": "RoomSeat",
-      "description": "Speaker seat state inside a voice room (supports 8, 12, and 16 seats).",
+      "description": "Speaker seat state inside a voice room (supports up to 24 seats).",
       "type": "object",
       "properties": {
         "seatIndex": { "type": "number" },
@@ -243,6 +250,58 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "createdAt"]
+    },
+    "GiftCatalogItem": {
+      "title": "GiftCatalogItem",
+      "description": "Persisted gift catalog item (custom or customized gift with price, image, video, and enabled state).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "subtitle": { "type": "string", "maxLength": 120 },
+        "price": { "type": "number" },
+        "tier": { "type": "string", "enum": ["classic", "featured", "royal", "medium", "gold", "diamond", "luxury", "signature", "3d", "vip"] },
+        "accentHex": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "displayMode": { "type": "string", "enum": ["combo_banner", "cinematic_vip"] },
+        "motionType": { "type": "string", "enum": ["float_ribbon", "orbit_pulse", "soar_arc", "royal_descend"] },
+        "durationMs": { "type": "number" },
+        "soundEffect": { "type": "string", "enum": ["soft_chime", "oud_pluck", "sparkle_fanfare", "royal_horn", "engine_whoosh"] },
+        "soundPeakDelayMs": { "type": "number" },
+        "priority": { "type": "number" },
+        "imageUrl": { "type": "string", "maxLength": 600 },
+        "videoUrl": { "type": "string", "maxLength": 600 },
+        "enabled": { "type": "boolean" },
+        "isCustom": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "price", "tier", "accentHex", "enabled", "createdAt", "updatedAt"]
+    },
+    "GiftMediaMeta": {
+      "title": "GiftMediaMeta",
+      "description": "Metadata for uploaded gift media binary chunks persisted in Firestore.",
+      "type": "object",
+      "properties": {
+        "mediaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "originalUrl": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "mimeType": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "totalChunks": { "type": "number" },
+        "sizeBytes": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mediaId", "originalUrl", "mimeType", "totalChunks", "sizeBytes", "createdAt", "updatedAt"]
+    },
+    "GiftMediaChunk": {
+      "title": "GiftMediaChunk",
+      "description": "Base64 media chunk for uploaded gift video assets.",
+      "type": "object",
+      "properties": {
+        "index": { "type": "number" },
+        "data": { "type": "string", "minLength": 1, "maxLength": 800000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["index", "data", "createdAt"]
     }
   },
   "firestore": {
@@ -264,7 +323,7 @@
     },
     "/rooms/{roomId}/seats/{seatId}": {
       "schema": { "$ref": "#/entities/RoomSeat" },
-      "description": "Speaker seats in a room (up to 16 seats)"
+      "description": "Speaker seats in a room (up to 24 seats)"
     },
     "/rooms/{roomId}/members/{memberId}": {
       "schema": { "$ref": "#/entities/RoomMember" },
@@ -305,6 +364,18 @@
     "/admins/{adminUid}": {
       "schema": { "$ref": "#/entities/AdminRegistry" },
       "description": "App admin UIDs"
+    },
+    "/giftCatalog/{giftId}": {
+      "schema": { "$ref": "#/entities/GiftCatalogItem" },
+      "description": "Admin-managed virtual gift catalog entries"
+    },
+    "/giftMedia/{mediaId}": {
+      "schema": { "$ref": "#/entities/GiftMediaMeta" },
+      "description": "Uploaded gift media metadata"
+    },
+    "/giftMedia/{mediaId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/GiftMediaChunk" },
+      "description": "Chunked uploaded gift media payloads"
     }
   }
 }
