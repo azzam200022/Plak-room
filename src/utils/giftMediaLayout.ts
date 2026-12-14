@@ -97,34 +97,81 @@ export function computeGiftShowcaseFrame({
     };
   }
 
-  // مربعة: عرض حر بارز بدون حصر داخل صندوق مربع صغير
-  const maxSquareSpan = Math.round(Math.min(safeVw * 0.86, safeVh * 0.56));
+  // مربعة: عرض حر بارز بدون حصر داخل صندوق مربع صغير أو قص أي جزء
+  const maxSquareSpan = Math.round(Math.min(safeVw * 0.96, safeVh * 0.85));
   return {
     orientation: 'square',
     width: maxSquareSpan,
     height: Math.round(maxSquareSpan / ratio),
     isFullHeight: false,
-    isFullWidth: false,
+    isFullWidth: maxSquareSpan >= safeVw - 1,
   };
 }
 
 /**
- * قناع شفافية متدرج يحفظ وضوح المايكات العلوية عند عرض الهدايا العامودية (تكون شفافة من الأعلى)
+ * ينقي روابط الوسائط المسموح عرضها (الرفع المحلي أو أصول التطبيق أو روابط HTTPS/HTTP الآمنة فقط)
+ */
+export function sanitizeDisplayMediaUrl(raw?: string): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.includes('..') || /[\s\\]/.test(trimmed)) return null;
+  if (/^\/(uploads|assets|src\/assets)\/[a-zA-Z0-9_.\-\/]+$/.test(trimmed)) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * قناع شفافية متدرج من الأعلى (شفافة فوق المايكات) ومن الأسفل (شفافة فوق الدردشة وآخر رسالة بوضوح) مع بقاء كامل تفاصيل الفيديو واضحة
  */
 export function getGiftShowcaseMaskStyle(
   orientation: GiftMediaOrientation
 ): { maskImage: string; WebkitMaskImage: string } {
   if (orientation === 'portrait') {
     const mask =
-      'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.06) 14%, rgba(0,0,0,0.28) 28%, rgba(0,0,0,0.74) 40%, black 48%, black 100%)';
+      'linear-gradient(to bottom, rgba(0,0,0,0.24) 0%, rgba(0,0,0,0.48) 16%, rgba(0,0,0,0.78) 32%, black 40%, black 74%, rgba(0,0,0,0.78) 82%, rgba(0,0,0,0.48) 91%, rgba(0,0,0,0.26) 100%)';
     return { maskImage: mask, WebkitMaskImage: mask };
   }
   if (orientation === 'landscape') {
     const mask =
-      'linear-gradient(to bottom, transparent 0%, black 7%, black 93%, transparent 100%)';
+      'linear-gradient(to bottom, rgba(0,0,0,0.36) 0%, rgba(0,0,0,0.8) 5%, black 10%, black 84%, rgba(0,0,0,0.72) 92%, rgba(0,0,0,0.38) 100%)';
     return { maskImage: mask, WebkitMaskImage: mask };
   }
-  const mask = 'radial-gradient(ellipse at center, black 70%, transparent 100%)';
+  const mask =
+    'linear-gradient(to bottom, rgba(0,0,0,0.34) 0%, rgba(0,0,0,0.76) 5%, black 10%, black 82%, rgba(0,0,0,0.68) 91%, rgba(0,0,0,0.36) 100%)';
   return { maskImage: mask, WebkitMaskImage: mask };
 }
+
+/**
+ * قناع تدرج جانبي طفيف وناعم جداً على الأطراف اليمنى واليسرى لتندمج الهدية في الشاشة دون اقتطاع حواف الفيديو
+ */
+export function getGiftEdgeFeatherMaskStyle(): {
+  maskImage: string;
+  WebkitMaskImage: string;
+} {
+  const mask =
+    'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.6) 1.2%, black 3.5%, black 96.5%, rgba(0,0,0,0.6) 98.8%, transparent 100%)';
+  return { maskImage: mask, WebkitMaskImage: mask };
+}
+
+/**
+ * قناع شفافية سفلي تدريجي لطبقة الرسوم والجزيئات لتنساب بشفافية فوق شريط الدردشة
+ */
+export function getGiftStageBottomFadeMaskStyle(): {
+  maskImage: string;
+  WebkitMaskImage: string;
+} {
+  const mask =
+    'linear-gradient(to bottom, black 0%, black 72%, rgba(0,0,0,0.68) 81%, rgba(0,0,0,0.32) 90%, rgba(0,0,0,0.16) 100%)';
+  return { maskImage: mask, WebkitMaskImage: mask };
+}
+
 

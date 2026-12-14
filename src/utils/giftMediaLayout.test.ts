@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import {
   computeGiftShowcaseFrame,
   detectGiftMediaOrientation,
+  getGiftEdgeFeatherMaskStyle,
   getGiftShowcaseMaskStyle,
+  getGiftStageBottomFadeMaskStyle,
+  sanitizeDisplayMediaUrl,
 } from './giftMediaLayout';
 
 test('detectGiftMediaOrientation distinguishes portrait, landscape, and square media', () => {
@@ -69,15 +72,36 @@ test('invalid media dimensions fall back safely without NaN', () => {
   assert.ok(frame.height > 0 && Number.isFinite(frame.height));
 });
 
-test('portrait gift mask stays transparent at the top so speaker mics remain clearly visible', () => {
+test('all gift orientations apply translucent top/bottom veil masks and subtle horizontal edge feathering', () => {
   const portraitMask = getGiftShowcaseMaskStyle('portrait');
-  assert.match(portraitMask.maskImage, /^linear-gradient\(to bottom,\s*transparent 0%/);
+  assert.match(portraitMask.maskImage, /^linear-gradient\(to bottom,\s*rgba\(0,0,0,0\.24\) 0%/);
+  assert.match(portraitMask.maskImage, /black 40%, black 74%.*rgba\(0,0,0,0\.26\) 100%\)$/);
   assert.equal(portraitMask.maskImage, portraitMask.WebkitMaskImage);
 
   const landscapeMask = getGiftShowcaseMaskStyle('landscape');
-  assert.match(landscapeMask.maskImage, /black 7%.*black 93%/);
+  assert.match(landscapeMask.maskImage, /black 10%, black 84%.*rgba\(0,0,0,0\.38\) 100%\)$/);
+  assert.equal(landscapeMask.maskImage, landscapeMask.WebkitMaskImage);
 
   const squareMask = getGiftShowcaseMaskStyle('square');
-  assert.match(squareMask.maskImage, /^radial-gradient\(/);
+  assert.match(squareMask.maskImage, /black 10%, black 82%.*rgba\(0,0,0,0\.36\) 100%\)$/);
+  assert.equal(squareMask.maskImage, squareMask.WebkitMaskImage);
+
+  const edgeMask = getGiftEdgeFeatherMaskStyle();
+  assert.match(edgeMask.maskImage, /^linear-gradient\(to right,\s*transparent 0%.*black 3\.5%, black 96\.5%.*transparent 100%\)$/);
+  assert.equal(edgeMask.maskImage, edgeMask.WebkitMaskImage);
+
+  const bottomFadeMask = getGiftStageBottomFadeMaskStyle();
+  assert.match(bottomFadeMask.maskImage, /^linear-gradient\(to bottom,\s*black 0%, black 72%.*rgba\(0,0,0,0\.16\) 100%\)$/);
+  assert.equal(bottomFadeMask.maskImage, bottomFadeMask.WebkitMaskImage);
 });
+
+test('sanitizeDisplayMediaUrl allows safe local/https paths and rejects unsafe schemes', () => {
+  assert.equal(sanitizeDisplayMediaUrl('/uploads/rooms/room_123_abc.png'), '/uploads/rooms/room_123_abc.png');
+  assert.equal(sanitizeDisplayMediaUrl('/uploads/chat/chat_123_abc.webp'), '/uploads/chat/chat_123_abc.webp');
+  assert.equal(sanitizeDisplayMediaUrl('https://cdn.example.com/cover.jpg'), 'https://cdn.example.com/cover.jpg');
+  assert.equal(sanitizeDisplayMediaUrl('javascript:alert(1)'), null);
+  assert.equal(sanitizeDisplayMediaUrl('data:image/svg+xml,<svg/>'), null);
+  assert.equal(sanitizeDisplayMediaUrl('/uploads/rooms/../secret.png'), null);
+});
+
 

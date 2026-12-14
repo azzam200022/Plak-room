@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
@@ -156,12 +158,121 @@ function matchesMediaMagicBytes(ext: string, buf: Buffer): boolean {
   }
 }
 
+const execFileAsync = promisify(execFile);
+
+async function ensureBrowserCompatibleGiftVideo(
+  destPath: string,
+  ext: string,
+  allowRenameToMp4: boolean
+): Promise<{ finalPath: string; finalFilename: string }> {
+  const originalFilename = path.basename(destPath);
+  if (ext !== 'mp4' && ext !== 'mov') {
+    return { finalPath: destPath, finalFilename: originalFilename };
+  }
+  try {
+    const { stdout } = await execFileAsync(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-select_streams',
+        'v:0',
+        '-show_entries',
+        'stream=codec_name,pix_fmt,width,height',
+        '-of',
+        'json',
+        destPath,
+      ],
+      { timeout: 15000 }
+    );
+    const parsed = JSON.parse(stdout || '{}') as {
+      streams?: Array<{
+        codec_name?: string;
+        pix_fmt?: string;
+        width?: number;
+        height?: number;
+      }>;
+    };
+    const stream = parsed.streams?.[0];
+    if (!stream) {
+      return { finalPath: destPath, finalFilename: originalFilename };
+    }
+    const width = Number(stream.width || 0);
+    const height = Number(stream.height || 0);
+    const needsFullTranscode =
+      ext === 'mov' ||
+      stream.codec_name !== 'h264' ||
+      stream.pix_fmt !== 'yuv420p' ||
+      width % 2 !== 0 ||
+      height % 2 !== 0;
+
+    const targetFilename =
+      allowRenameToMp4 && ext === 'mov'
+        ? originalFilename.replace(/\.mov$/i, '.mp4')
+        : originalFilename;
+    const targetPath = path.resolve(path.dirname(destPath), targetFilename);
+    const tmpOutPath = `${targetPath}.tmp_${randomUUID().slice(0, 8)}.mp4`;
+
+    const args = needsFullTranscode
+      ? [
+          '-y',
+          '-i',
+          destPath,
+          '-c:v',
+          'libx264',
+          '-preset',
+          'veryfast',
+          '-crf',
+          '20',
+          '-pix_fmt',
+          'yuv420p',
+          '-vf',
+          'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '128k',
+          '-movflags',
+          '+faststart',
+          tmpOutPath,
+        ]
+      : ['-y', '-i', destPath, '-c', 'copy', '-movflags', '+faststart', tmpOutPath];
+
+    await execFileAsync('ffmpeg', args, { timeout: 60000 });
+    if (fs.existsSync(tmpOutPath) && fs.statSync(tmpOutPath).size > 0) {
+      fs.renameSync(tmpOutPath, targetPath);
+      if (targetPath !== destPath && fs.existsSync(destPath)) {
+        fs.unlinkSync(destPath);
+      }
+      return { finalPath: targetPath, finalFilename: targetFilename };
+    }
+  } catch (err) {
+    console.warn('[video-compat] skipped transcode for', originalFilename, err);
+  }
+  return { finalPath: destPath, finalFilename: originalFilename };
+}
+
 async function startServer(): Promise<void> {
   const app = express();
   const uploadsRoot = path.resolve(process.cwd(), '.data', 'uploads');
   const giftUploadsDir = path.resolve(uploadsRoot, 'gifts');
+  const roomUploadsDir = path.resolve(uploadsRoot, 'rooms');
+  const chatUploadsDir = path.resolve(uploadsRoot, 'chat');
   fs.mkdirSync(giftUploadsDir, { recursive: true });
-  app.use('/uploads', express.static(uploadsRoot, { maxAge: '7d', index: false }));
+  fs.mkdirSync(roomUploadsDir, { recursive: true });
+  fs.mkdirSync(chatUploadsDir, { recursive: true });
+  app.use(
+    '/uploads',
+    express.static(uploadsRoot, {
+      maxAge: 0,
+      etag: true,
+      lastModified: true,
+      index: false,
+      setHeaders: (res) => {
+        res.setHeader('Cache-Control', 'no-cache');
+      },
+    })
+  );
 
   app.use(express.json({ limit: '1mb' }));
 
@@ -654,7 +765,7 @@ async function startServer(): Promise<void> {
     '/api/admin/upload-media',
     requireVerifiedAdmin,
     express.raw({ type: '*/*', limit: '26mb' }),
-    (req: Request, res: Response) => {
+    async (req: Request, res: Response) => {
       const contentType = String(req.headers['content-type'] || '')
         .split(';')[0]
         .trim()
@@ -691,7 +802,71 @@ async function startServer(): Promise<void> {
         return;
       }
       fs.writeFileSync(destPath, req.body);
-      res.json({ ok: true, url: `/uploads/gifts/${filename}` });
+      const { finalFilename } = await ensureBrowserCompatibleGiftVideo(destPath, spec.ext, true);
+      res.json({ ok: true, url: `/uploads/gifts/${finalFilename}` });
+    }
+  );
+
+  const ALLOWED_IMAGE_UPLOAD_MIME: Record<string, { ext: string; maxBytes: number }> = {
+    'image/png': { ext: 'png', maxBytes: 5 * 1024 * 1024 },
+    'image/jpeg': { ext: 'jpg', maxBytes: 5 * 1024 * 1024 },
+    'image/jpg': { ext: 'jpg', maxBytes: 5 * 1024 * 1024 },
+    'image/webp': { ext: 'webp', maxBytes: 5 * 1024 * 1024 },
+    'image/gif': { ext: 'gif', maxBytes: 5 * 1024 * 1024 },
+  };
+
+  app.post(
+    '/api/uploads/image',
+    express.raw({ type: '*/*', limit: '6mb' }),
+    (req: Request, res: Response) => {
+      const uid = getUidFromReq(req);
+      const user = sawtnaStore.getBootstrap(uid).currentUser;
+      if (!user || user.isBanned) {
+        res.status(403).json({ ok: false, error: 'حسابك غير مصرح له برفع الصور.' });
+        return;
+      }
+
+      const kindHeader = String(req.headers['x-upload-kind'] || 'chat').trim().toLowerCase();
+      const uploadKind: 'room' | 'chat' = kindHeader === 'room' ? 'room' : 'chat';
+      const targetDir = uploadKind === 'room' ? roomUploadsDir : chatUploadsDir;
+
+      const contentType = String(req.headers['content-type'] || '')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      const spec = ALLOWED_IMAGE_UPLOAD_MIME[contentType];
+      if (!spec) {
+        res.status(415).json({
+          ok: false,
+          error: 'نوع الصورة غير مدعوم. يُسمح بصور PNG/JPG/WebP/GIF فقط.',
+        });
+        return;
+      }
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).json({ ok: false, error: 'لم يتم استلام بيانات الصورة.' });
+        return;
+      }
+      if (req.body.length > spec.maxBytes) {
+        res.status(413).json({
+          ok: false,
+          error: 'حجم الصورة يتجاوز الحد المسموح (5 ميجابايت).',
+        });
+        return;
+      }
+      if (!matchesMediaMagicBytes(spec.ext, req.body)) {
+        res.status(400).json({ ok: false, error: 'محتوى الملف لا يطابق صيغة الصورة المحددة.' });
+        return;
+      }
+
+      const filename = `${uploadKind}_${Date.now()}_${randomUUID().slice(0, 8)}.${spec.ext}`;
+      const destPath = path.resolve(targetDir, filename);
+      if (!destPath.startsWith(targetDir + path.sep)) {
+        res.status(400).json({ ok: false, error: 'مسار الحفظ غير صالح.' });
+        return;
+      }
+      fs.writeFileSync(destPath, req.body);
+      const folder = uploadKind === 'room' ? 'rooms' : 'chat';
+      res.json({ ok: true, url: `/uploads/${folder}/${filename}` });
     }
   );
 
@@ -726,15 +901,20 @@ async function startServer(): Promise<void> {
   app.post(
     '/api/persistence/hydrate-media',
     express.raw({ type: '*/*', limit: '26mb' }),
-    (req: Request, res: Response) => {
+    async (req: Request, res: Response) => {
       const mediaUrl = String(req.headers['x-media-url'] || '').trim();
-      const match = mediaUrl.match(
+      const giftMatch = mediaUrl.match(
         /^\/uploads\/gifts\/(gift_[a-zA-Z0-9_\-]+\.(png|jpg|jpeg|webp|gif|mp4|webm|mov))$/i
       );
+      const roomMatch = mediaUrl.match(
+        /^\/uploads\/rooms\/(room_[a-zA-Z0-9_\-]+\.(png|jpg|jpeg|webp|gif))$/i
+      );
+      const match = giftMatch || roomMatch;
       if (!match) {
         res.status(400).json({ ok: false, error: 'مسار الملف المطلوب استعادته غير صالح.' });
         return;
       }
+      const targetDir = roomMatch ? roomUploadsDir : giftUploadsDir;
       const filename = match[1];
       const urlExt = match[2].toLowerCase() === 'jpeg' ? 'jpg' : match[2].toLowerCase();
       const contentType = String(req.headers['content-type'] || '')
@@ -755,13 +935,16 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const destPath = path.resolve(giftUploadsDir, filename);
-      if (!destPath.startsWith(giftUploadsDir + path.sep)) {
+      const destPath = path.resolve(targetDir, filename);
+      if (!destPath.startsWith(targetDir + path.sep)) {
         res.status(400).json({ ok: false, error: 'مسار الحفظ غير صالح.' });
         return;
       }
       if (!fs.existsSync(destPath)) {
         fs.writeFileSync(destPath, req.body);
+        if (giftMatch) {
+          await ensureBrowserCompatibleGiftVideo(destPath, spec.ext, false);
+        }
       }
       res.json({ ok: true, url: mediaUrl });
     }
@@ -903,17 +1086,20 @@ async function startServer(): Promise<void> {
 
         if (eventType === 'chat:send') {
           const roomId = String(msg.roomId || peer.roomId || '');
-          const text = String(msg.text || '').trim().slice(0, 400);
-          if (!roomId || !text) return;
+          const rawText = String(msg.text || '').trim().slice(0, 400);
+          const rawImageUrl = typeof msg.imageUrl === 'string' ? msg.imageUrl.trim() : '';
+          if (!roomId || (!rawText && !rawImageUrl)) return;
           const saved = sawtnaStore.appendRoomMessage(roomId, {
             id: msg.id ? String(msg.id) : undefined,
             senderId: peer.user.uid,
             senderName: peer.user.displayName,
             senderAvatar: peer.user.avatarUrl,
-            text,
-            type: 'chat',
+            text: rawText || 'صورة',
+            type: rawImageUrl ? 'image' : 'chat',
+            imageUrl: rawImageUrl || undefined,
             replyTo: msg.replyTo as never,
           });
+          if (rawImageUrl && !saved.imageUrl && !rawText) return;
           broadcastToRoom(roomId, {
             type: 'chat:message',
             roomId,

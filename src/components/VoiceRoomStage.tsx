@@ -9,6 +9,8 @@ import {
   Gift,
   Hand,
   Headphones,
+  ImagePlus,
+  Loader2,
   Lock,
   Mic,
   MicOff,
@@ -60,6 +62,9 @@ import {
   getMinimumLevelForSeats,
 } from '../utils/roomLevels';
 import { buildReplyTarget, resolveGiftChatMessageDisplay } from '../utils/chatMessageHelpers';
+import { uploadUserImageApi } from '../services/apiClient';
+import { saveMediaBlobBackup } from '../services/localPersistenceBackup';
+import { sanitizeDisplayMediaUrl } from '../utils/giftMediaLayout';
 import { Avatar } from './Avatar';
 import { GiftSvg } from './GiftArtwork';
 import { OwnerCrestSvg, OwnerEmblem } from './OwnerEmblem';
@@ -106,7 +111,7 @@ interface VoiceRoomStageProps {
   onDeleteRoom: () => Promise<void>;
   onOpenThemeModal: () => void;
   onOpenGameModal: () => void;
-  onSendMessage: (text: string, replyTo?: RoomMessageReply) => void;
+  onSendMessage: (text: string, replyTo?: RoomMessageReply, imageUrl?: string) => void;
   onDeleteMessage: (msgId: string) => void;
   onSubmitReport: (payload: {
     targetType: 'user' | 'room' | 'message';
@@ -230,11 +235,20 @@ export function VoiceRoomStage({
   const [editMicAccessMode, setEditMicAccessMode] = useState<'open' | 'request_only'>(
     room.micAccessMode ?? 'open'
   );
+  const [editCoverImage, setEditCoverImage] = useState<string>(room.coverImage || '');
+  const [uploadingRoomCover, setUploadingRoomCover] = useState(false);
   const [transferUid, setTransferUid] = useState('');
   const [settingsError, setSettingsError] = useState('');
 
+  const [pendingChatImage, setPendingChatImage] = useState<{ url: string; name: string } | null>(null);
+  const [uploadingChatImage, setUploadingChatImage] = useState(false);
+  const [chatMediaError, setChatMediaError] = useState('');
+  const [lightboxImageUrl, setLightboxImageUrl] = useState<string | null>(null);
+
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const chatInputRef = useRef<HTMLInputElement | null>(null);
+  const chatImageInputRef = useRef<HTMLInputElement | null>(null);
+  const roomCoverInputRef = useRef<HTMLInputElement | null>(null);
 
   const mySeat = room.seats.find((s) => s.occupiedByUid === currentUser.uid) ?? null;
   const myRole = getMemberRoleInRoom(room, currentUser.uid);
@@ -272,6 +286,9 @@ export function VoiceRoomStage({
 
   useEffect(() => {
     setReplyingTo(null);
+    setPendingChatImage(null);
+    setChatMediaError('');
+    setLightboxImageUrl(null);
   }, [room.id]);
 
   useEffect(() => {
@@ -293,6 +310,7 @@ export function VoiceRoomStage({
     setEditLanguage(room.language ?? 'ar');
     setEditMaxSeats(room.maxSeats);
     setEditMicAccessMode(room.micAccessMode ?? 'open');
+    setEditCoverImage(room.coverImage || '');
     setAnnouncementDraft(room.announcement || '');
   }, [room]);
 
@@ -310,12 +328,69 @@ export function VoiceRoomStage({
     }
   };
 
+  const handleChatImageSelected = async (file?: File) => {
+    if (!file) return;
+    if (!/^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.type)) {
+      setChatMediaError('يُسمح بصور PNG أو JPG أو WebP أو GIF فقط.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setChatMediaError('حجم الصورة يجب ألا يتجاوز 5 ميجابايت.');
+      return;
+    }
+    setChatMediaError('');
+    setUploadingChatImage(true);
+    try {
+      const res = await uploadUserImageApi(currentUser.uid, file, 'chat');
+      setPendingChatImage({ url: res.url, name: file.name || 'صورة' });
+      window.requestAnimationFrame(() => {
+        chatInputRef.current?.focus();
+      });
+    } catch (err) {
+      setChatMediaError(err instanceof Error ? err.message : 'تعذر رفع الصورة.');
+    } finally {
+      setUploadingChatImage(false);
+    }
+  };
+
+  const handleRoomCoverSelected = async (file?: File) => {
+    if (!file) return;
+    if (!/^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.type)) {
+      setSettingsError('يُسمح بصور PNG أو JPG أو WebP أو GIF فقط.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setSettingsError('حجم صورة الغرفة يجب ألا يتجاوز 5 ميجابايت.');
+      return;
+    }
+    setSettingsError('');
+    setUploadingRoomCover(true);
+    try {
+      const [res, bytes] = await Promise.all([
+        uploadUserImageApi(currentUser.uid, file, 'room'),
+        file.arrayBuffer(),
+      ]);
+      await saveMediaBlobBackup(res.url, file.type, bytes);
+      setEditCoverImage(res.url);
+    } catch (err) {
+      setSettingsError(err instanceof Error ? err.message : 'تعذر رفع صورة الغرفة.');
+    } finally {
+      setUploadingRoomCover(false);
+    }
+  };
+
   const handleChatSubmit = (e: FormEvent) => {
     e.preventDefault();
     const trimmed = chatText.trim();
-    if (!trimmed) return;
-    onSendMessage(trimmed, replyingTo ? buildReplyTarget(replyingTo) : undefined);
+    if (!trimmed && !pendingChatImage) return;
+    onSendMessage(
+      trimmed || 'صورة',
+      replyingTo ? buildReplyTarget(replyingTo) : undefined,
+      pendingChatImage?.url
+    );
     setChatText('');
+    setPendingChatImage(null);
+    setChatMediaError('');
     setReplyingTo(null);
     setShowEmojiPicker(false);
   };
@@ -346,6 +421,7 @@ export function VoiceRoomStage({
       language: editLanguage,
       maxSeats: editMaxSeats,
       micAccessMode: editMicAccessMode,
+      coverImage: editCoverImage,
     });
     if (!res.ok) {
       setSettingsError(res.error || 'تعذر حفظ التعديلات.');
@@ -356,19 +432,26 @@ export function VoiceRoomStage({
 
   const audioBadge = AUDIO_STATUS_BADGES[audioStatus] ?? AUDIO_STATUS_BADGES.disconnected;
   const compactSeats = room.maxSeats > 8;
+  const latestMessage = messages.length > 0 ? messages[messages.length - 1] : null;
+  const safeCustomCover = sanitizeDisplayMediaUrl(room.coverImage);
+  const stageBackdropUrl = safeCustomCover || activeTheme.imageUrl;
+  const hasCustomStageCover = Boolean(safeCustomCover && safeCustomCover !== activeTheme.imageUrl);
 
   return (
     <div
       className="relative flex h-full w-full flex-col overflow-hidden bg-[#060410]"
       data-testid="voice-room-stage"
     >
-      {/* Dynamic Luxury Room Theme Backdrop */}
-      {(activeTheme.imageUrl || room.coverImage) && (
+      {/* Dynamic Luxury Room Theme or Custom Cover Backdrop */}
+      {stageBackdropUrl && (
         <img
-          src={activeTheme.imageUrl || room.coverImage}
+          src={stageBackdropUrl}
           alt=""
+          data-testid="room-stage-backdrop-img"
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full scale-105 object-cover opacity-30 blur-xl"
+          className={`pointer-events-none absolute inset-0 h-full w-full object-cover ${
+            hasCustomStageCover ? 'scale-[1.02] opacity-42 blur-[2px]' : 'scale-105 opacity-30 blur-xl'
+          }`}
         />
       )}
       <div
@@ -813,10 +896,12 @@ export function VoiceRoomStage({
         </div>
       )}
 
-      {/* Only Scrollable Region: Live Chat & Event Stream (fully hidden during VIP gift takeover) */}
+      {/* Only Scrollable Region: Live Chat & Event Stream (older messages hidden during gift showcase; latest message stays visible) */}
       <section
         aria-label="المحادثة وسجل الهدايا المباشر"
-        className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden"
+        className={`relative flex min-h-0 flex-1 flex-col overflow-hidden ${
+          isGiftShowcaseActive ? 'z-[42] pointer-events-none' : 'z-10'
+        }`}
       >
         <div
           ref={chatScrollRef}
@@ -872,13 +957,16 @@ export function VoiceRoomStage({
                       {/* Sent Gift Visual */}
                       <div
                         data-testid={`gift-msg-item-${msg.id}`}
-                        className="flex shrink-0 items-center gap-1 rounded-xl border border-amber-300/25 bg-[#120D24]/80 px-1.5 py-0.5"
+                        className={`flex shrink-0 items-center gap-1.5 rounded-xl border border-amber-300/30 bg-[#120D24]/85 overflow-hidden ${
+                          giftInfo.giftImageUrl ? (giftInfo.quantity > 1 ? 'pe-1.5' : 'p-0') : 'px-1.5 py-0.5'
+                        }`}
                       >
                         <GiftSvg
                           giftId={giftInfo.giftId}
                           imageUrl={giftInfo.giftImageUrl}
                           alt={giftInfo.giftName}
-                          className="h-7 w-7 shrink-0"
+                          fillMode="cover"
+                          className={giftInfo.giftImageUrl ? 'h-12 w-12 shrink-0' : 'h-8 w-8 shrink-0'}
                         />
                         {giftInfo.quantity > 1 && (
                           <span className="font-mono-num text-[10px] font-black text-amber-300">
@@ -934,6 +1022,9 @@ export function VoiceRoomStage({
               );
             }
             const canDelete = msg.senderId === currentUser.uid || canManageMessages;
+            const safeMsgImageUrl = sanitizeDisplayMediaUrl(msg.imageUrl);
+            const showMsgCaption =
+              Boolean(msg.text) && (!safeMsgImageUrl || msg.text.trim() !== 'صورة');
             return (
               <div
                 key={msg.id}
@@ -1020,26 +1111,169 @@ export function VoiceRoomStage({
                       </span>
                     </button>
                   )}
-                  <p className="mt-0.5 text-xs text-slate-100 break-words leading-relaxed">{msg.text}</p>
+                  {safeMsgImageUrl && (
+                    <button
+                      type="button"
+                      data-testid={`chat-msg-image-btn-${msg.id}`}
+                      onClick={() => setLightboxImageUrl(safeMsgImageUrl)}
+                      aria-label={`عرض الصورة المرسلة من ${msg.senderName} بالحجم الكامل`}
+                      className="mt-1.5 block overflow-hidden rounded-xl border border-amber-300/25 bg-[#0E0A1C] transition-transform hover:scale-[1.01] focus-visible:outline-2 focus-visible:outline-amber-400"
+                    >
+                      <img
+                        src={safeMsgImageUrl}
+                        alt={showMsgCaption ? msg.text : `صورة من ${msg.senderName}`}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        className="max-h-48 w-full max-w-[230px] object-cover"
+                      />
+                    </button>
+                  )}
+                  {showMsgCaption && (
+                    <p className="mt-1 text-xs text-slate-100 break-words leading-relaxed">{msg.text}</p>
+                  )}
                 </div>
               </div>
             );
           })}
         </div>
 
-        {isGiftShowcaseActive && (
+        {isGiftShowcaseActive && latestMessage && (
           <div
-            data-testid="gift-chat-cover"
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-10 bg-[linear-gradient(180deg,rgba(7,5,18,0.82)_0%,#070512_12%,#070512_100%)]"
-          />
+            data-testid="gift-active-last-message"
+            className="pointer-events-auto absolute inset-x-3 bottom-2 z-20"
+          >
+            {latestMessage.type === 'system' ||
+            latestMessage.type === 'join' ||
+            latestMessage.type === 'leave' ||
+            latestMessage.type === 'announcement' ? (
+              <div
+                className={`rounded-2xl border px-3 py-2 text-[11px] font-medium leading-snug backdrop-blur-md shadow-lg ${
+                  latestMessage.type === 'announcement'
+                    ? 'border-amber-400/40 bg-[#181230]/86 text-amber-100'
+                    : 'border-white/12 bg-[#0D0A1D]/84 text-slate-100'
+                }`}
+              >
+                <p className="line-clamp-1">{latestMessage.text}</p>
+              </div>
+            ) : latestMessage.type === 'gift' ? (
+              (() => {
+                const giftInfo = resolveGiftChatMessageDisplay(latestMessage, room, giftCatalog);
+                return (
+                  <div className="flex items-center justify-between gap-2 rounded-2xl border border-amber-300/35 bg-[#120D24]/86 px-3 py-1.5 backdrop-blur-md shadow-lg">
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                      <Avatar
+                        src={giftInfo.senderAvatar}
+                        name={giftInfo.senderName}
+                        size="xs"
+                        isPrimaryOwner={giftInfo.senderIsPrimaryOwner}
+                      />
+                      <span className="truncate max-w-[74px] text-[11px] font-bold text-amber-200">
+                        {giftInfo.senderName}
+                      </span>
+                      <div
+                        className={`flex shrink-0 items-center gap-1 rounded-lg border border-amber-300/30 bg-[#1B1435]/90 overflow-hidden ${
+                          giftInfo.giftImageUrl ? (giftInfo.quantity > 1 ? 'pe-1.5' : 'p-0') : 'px-1 py-0.5'
+                        }`}
+                      >
+                        <GiftSvg
+                          giftId={giftInfo.giftId}
+                          imageUrl={giftInfo.giftImageUrl}
+                          alt={giftInfo.giftName}
+                          fillMode="cover"
+                          className={giftInfo.giftImageUrl ? 'h-9 w-9 shrink-0' : 'h-7 w-7 shrink-0'}
+                        />
+                        {giftInfo.quantity > 1 && (
+                          <span className="font-mono-num text-[10px] font-black text-amber-300">
+                            ×{giftInfo.quantity}
+                          </span>
+                        )}
+                      </div>
+                      <span aria-hidden="true" className="shrink-0 text-[10px] text-amber-300/80">
+                        ←
+                      </span>
+                      <span className="truncate max-w-[74px] text-[11px] font-semibold text-white">
+                        {giftInfo.recipientName}
+                      </span>
+                      <span className="truncate text-[10px] text-amber-100/85 hidden sm:inline">
+                        ({giftInfo.giftName})
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleStartReply(latestMessage)}
+                      data-testid="gift-last-msg-reply-btn"
+                      aria-label={`الرد على هدية ${giftInfo.senderName}`}
+                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-slate-300 hover:bg-white/10 hover:text-amber-300 transition-colors"
+                    >
+                      <Reply className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                );
+              })()
+            ) : (() => {
+              const safeLatestImg = sanitizeDisplayMediaUrl(latestMessage.imageUrl);
+              return (
+                <div
+                  className={`flex items-center justify-between gap-2 rounded-2xl border px-3 py-1.5 backdrop-blur-md shadow-lg ${
+                    latestMessage.isPrimaryOwner
+                      ? 'border-amber-400/45 bg-[#1B1336]/92'
+                      : 'border-white/15 bg-[#0D0A1D]/92'
+                  }`}
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <Avatar
+                      src={latestMessage.senderAvatar}
+                      name={latestMessage.senderName}
+                      size="xs"
+                      isPrimaryOwner={Boolean(latestMessage.isPrimaryOwner)}
+                    />
+                    {safeLatestImg && (
+                      <button
+                        type="button"
+                        onClick={() => setLightboxImageUrl(safeLatestImg)}
+                        aria-label="معاينة الصورة"
+                        className="shrink-0 overflow-hidden rounded-lg border border-amber-300/35"
+                      >
+                        <img
+                          src={safeLatestImg}
+                          alt="صورة"
+                          className="h-8 w-8 object-cover"
+                        />
+                      </button>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1 min-w-0">
+                        {latestMessage.isPrimaryOwner && <OwnerEmblem variant="icon" />}
+                        <span className="truncate text-[11px] font-bold text-amber-300">
+                          {latestMessage.senderName}
+                        </span>
+                      </div>
+                      <p className="truncate text-[11.5px] font-medium text-white">
+                        {safeLatestImg && latestMessage.text === 'صورة' ? '📷 أرسل صورة' : latestMessage.text}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleStartReply(latestMessage)}
+                    data-testid="gift-last-msg-reply-btn"
+                    aria-label={`الرد على ${latestMessage.senderName}`}
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-slate-300 hover:bg-white/10 hover:text-amber-300 transition-colors"
+                  >
+                    <Reply className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              );
+            })()}
+          </div>
         )}
       </section>
 
       {/* Fixed Bottom Controls + Pinned Chat Typing Bar */}
       <footer
         data-testid="room-fixed-bottom-bar"
-        className="relative z-10 shrink-0 border-t border-amber-200/12 bg-[#0B0918]/94 px-3 pt-2 pb-2.5 backdrop-blur-md space-y-2"
+        className="relative z-[42] shrink-0 border-t border-amber-200/14 bg-[#0B0918]/94 px-3 pt-2 pb-2.5 backdrop-blur-md space-y-2"
       >
         {/* Emoji & Reaction Quick Tray */}
         {showEmojiPicker && (
@@ -1217,7 +1451,54 @@ export function VoiceRoomStage({
           </div>
         )}
 
+        {pendingChatImage && (
+          <div
+            data-testid="pending-chat-image-preview"
+            className="flex items-center justify-between gap-2 rounded-2xl border border-amber-300/30 bg-[#161230]/95 px-2.5 py-1.5"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <img
+                src={sanitizeDisplayMediaUrl(pendingChatImage.url) || ''}
+                alt="معاينة الصورة"
+                className="h-9 w-9 shrink-0 rounded-lg border border-white/15 object-cover"
+              />
+              <div className="min-w-0 text-[11px]">
+                <p className="font-bold text-amber-200">صورة جاهزة للإرسال</p>
+                <p className="truncate text-slate-400">{pendingChatImage.name}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPendingChatImage(null)}
+              data-testid="cancel-chat-image-btn"
+              aria-label="إزالة الصورة"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/[0.06] text-slate-300 hover:bg-white/15 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        {chatMediaError && (
+          <p role="alert" className="px-2 text-[11px] text-rose-300">
+            {chatMediaError}
+          </p>
+        )}
+
         <form onSubmit={handleChatSubmit} className="flex items-center gap-1.5">
+          <input
+            ref={chatImageInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            data-testid="room-chat-image-input"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              void handleChatImageSelected(file);
+            }}
+            className="hidden"
+          />
+
           <button
             type="button"
             onClick={() => setShowEmojiPicker((v) => !v)}
@@ -1225,6 +1506,22 @@ export function VoiceRoomStage({
             className="inline-flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-full border border-amber-200/14 bg-[#161230]/85 text-amber-300 hover:bg-white/10"
           >
             <Smile className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            data-testid="room-chat-image-btn"
+            disabled={uploadingChatImage}
+            onClick={() => chatImageInputRef.current?.click()}
+            aria-label="إرسال صورة في الغرفة"
+            title="إرفاق صورة"
+            className="inline-flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-full border border-amber-200/14 bg-[#161230]/85 text-amber-300 hover:bg-white/10 disabled:opacity-55"
+          >
+            {uploadingChatImage ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <ImagePlus className="h-4 w-4" aria-hidden="true" />
+            )}
           </button>
 
           <label htmlFor="room-chat-input" className="sr-only">
@@ -1237,8 +1534,14 @@ export function VoiceRoomStage({
             value={chatText}
             onChange={(e) => setChatText(e.target.value)}
             maxLength={400}
-            placeholder={replyingTo ? `اكتب ردك على ${replyingTo.senderName}...` : 'اكتب تعليقاً في الغرفة...'}
-            className="min-h-[40px] flex-1 rounded-full border border-amber-200/14 bg-[#161230]/85 px-3.5 text-xs text-white placeholder:text-slate-400 focus:border-amber-400/60 focus:outline-none"
+            placeholder={
+              pendingChatImage
+                ? 'أضف تعليقاً على الصورة أو اضغط إرسال...'
+                : replyingTo
+                  ? `اكتب ردك على ${replyingTo.senderName}...`
+                  : 'اكتب تعليقاً في الغرفة...'
+            }
+            className="min-h-[40px] min-w-0 flex-1 rounded-full border border-amber-200/14 bg-[#161230]/85 px-3.5 text-xs text-white placeholder:text-slate-400 focus:border-amber-400/60 focus:outline-none"
           />
           <button
             type="submit"
@@ -1746,6 +2049,71 @@ export function VoiceRoomStage({
                   onChange={(e) => setEditTitle(e.target.value)}
                   className="min-h-[40px] w-full rounded-xl border border-white/10 bg-[#0A0817] px-3 text-xs text-white"
                 />
+              </div>
+
+              <div>
+                <span className="mb-1 block text-xs text-slate-300">صورة الغرفة (تظهر بالبطاقة والخلفية)</span>
+                <input
+                  ref={roomCoverInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  data-testid="room-settings-cover-input"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    void handleRoomCoverSelected(file);
+                  }}
+                  className="hidden"
+                />
+                <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-white/10 bg-[#0A0817] p-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {sanitizeDisplayMediaUrl(editCoverImage) ? (
+                      <img
+                        src={sanitizeDisplayMediaUrl(editCoverImage) || ''}
+                        alt="صورة الغرفة"
+                        data-testid="room-settings-cover-preview"
+                        className="h-12 w-16 shrink-0 rounded-xl object-cover border border-amber-300/25"
+                      />
+                    ) : (
+                      <div className="flex h-12 w-16 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#161230] text-slate-400">
+                        <ImagePlus className="h-4 w-4" aria-hidden="true" />
+                      </div>
+                    )}
+                    <div className="min-w-0 text-[11px]">
+                      <p className="truncate font-bold text-white">
+                        {sanitizeDisplayMediaUrl(editCoverImage) ? 'صورة الغرفة الحالية' : 'خلفية الثيم الافتراضية'}
+                      </p>
+                      <p className="text-slate-400">PNG / JPG / WebP / GIF</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      data-testid="room-settings-cover-btn"
+                      disabled={uploadingRoomCover}
+                      onClick={() => roomCoverInputRef.current?.click()}
+                      className="luxe-violet-btn inline-flex min-h-[34px] items-center gap-1 rounded-xl px-3 text-[11px] font-bold text-white disabled:opacity-55"
+                    >
+                      {uploadingRoomCover ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      <span>{uploadingRoomCover ? 'جارٍ الرفع...' : 'تغيير الصورة'}</span>
+                    </button>
+                    {editCoverImage && (
+                      <button
+                        type="button"
+                        data-testid="room-settings-clear-cover-btn"
+                        onClick={() => setEditCoverImage('')}
+                        aria-label="العودة لصورة الثيم الافتراضية"
+                        className="inline-flex h-[34px] w-[34px] items-center justify-center rounded-xl bg-rose-500/15 text-rose-300 hover:bg-rose-500/25"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2">
@@ -2360,6 +2728,34 @@ export function VoiceRoomStage({
               })}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Fullscreen Chat Image Lightbox */}
+      {lightboxImageUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="عرض الصورة بالحجم الكامل"
+          data-testid="chat-image-lightbox"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-md"
+          onClick={() => setLightboxImageUrl(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxImageUrl(null)}
+            data-testid="close-chat-image-lightbox"
+            aria-label="إغلاق معاينة الصورة"
+            className="absolute top-4 left-4 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-white/20 bg-black/70 text-white hover:bg-white/15"
+          >
+            <X className="h-5 w-5" aria-hidden="true" />
+          </button>
+          <img
+            src={lightboxImageUrl}
+            alt="صورة مكبرة"
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[85dvh] max-w-full rounded-2xl border border-amber-300/25 object-contain shadow-2xl"
+          />
         </div>
       )}
     </div>

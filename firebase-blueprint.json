@@ -150,7 +150,8 @@
         "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "senderName": { "type": "string", "minLength": 1, "maxLength": 50 },
         "text": { "type": "string", "minLength": 1, "maxLength": 400 },
-        "type": { "type": "string", "enum": ["chat", "gift", "system", "join", "leave", "announcement"] },
+        "type": { "type": "string", "enum": ["chat", "image", "gift", "system", "join", "leave", "announcement"] },
+        "imageUrl": { "type": "string", "maxLength": 600 },
         "giftId": { "type": "string", "maxLength": 40 },
         "giftCoins": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" }

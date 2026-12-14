@@ -2,6 +2,7 @@ import type { GiftItem, RoomMessage, RoomMessageReply, VoiceRoom } from '../type
 
 const ALLOWED_REPLY_TYPES = new Set<RoomMessage['type']>([
   'chat',
+  'image',
   'gift',
   'system',
   'join',
@@ -16,12 +17,15 @@ function truncateText(value: string, maxLen = 120): string {
 }
 
 export function buildReplyTarget(msg: RoomMessage): RoomMessageReply {
-  const baseText =
-    msg.type === 'gift' && msg.giftName
-      ? `هدية ${msg.giftName}${msg.giftQuantity && msg.giftQuantity > 1 ? ` ×${msg.giftQuantity}` : ''}${
-          msg.recipientName ? ` إلى ${msg.recipientName}` : ''
-        }`
-      : msg.text;
+  let baseText = msg.text;
+  if (msg.type === 'gift' && msg.giftName) {
+    baseText = `هدية ${msg.giftName}${msg.giftQuantity && msg.giftQuantity > 1 ? ` ×${msg.giftQuantity}` : ''}${
+      msg.recipientName ? ` إلى ${msg.recipientName}` : ''
+    }`;
+  } else if (msg.type === 'image' || msg.imageUrl) {
+    const caption = (msg.text || '').trim();
+    baseText = caption && caption !== 'صورة' ? `📷 صورة: ${caption}` : '📷 صورة';
+  }
 
   return {
     messageId: msg.id,

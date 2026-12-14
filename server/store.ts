@@ -60,6 +60,7 @@ import {
 } from './gameEngines';
 import {
   collectGiftUploadUrls,
+  collectRoomUploadUrls,
   extractPersistableGiftChanges,
   mergeGiftCatalogSnapshots,
   mergeRoomsSnapshots,
@@ -630,18 +631,24 @@ class SawtnaStore {
   appendRoomMessage(roomId: string, msg: Omit<RoomMessage, 'id' | 'roomId' | 'createdAt'> & { id?: string }): RoomMessage {
     const isOwnerSender = this.isPrimaryAdmin(msg.senderId);
     const sanitizedReply = sanitizeReplyTarget(msg.replyTo);
+    const imageCheck = validateMediaUrlInput(msg.imageUrl);
+    const safeImageUrl = imageCheck.valid && imageCheck.value ? imageCheck.value : undefined;
+    const resolvedType =
+      msg.type === 'image' && safeImageUrl ? 'image' : msg.type === 'image' ? 'chat' : msg.type;
     const full: RoomMessage = {
       id: msg.id || `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       roomId,
       createdAt: Date.now(),
       ...msg,
+      type: resolvedType,
+      imageUrl: safeImageUrl,
       replyTo: sanitizedReply,
       isPrimaryOwner: msg.isPrimaryOwner ?? isOwnerSender,
     };
     const list = this.data.messagesByRoom[roomId] ?? [];
     if (!list.some((m) => m.id === full.id)) {
       this.data.messagesByRoom[roomId] = [...list.slice(-140), full];
-      if (full.type === 'chat') {
+      if (full.type === 'chat' || full.type === 'image') {
         this.awardRoomXp(roomId, 10);
       }
     }
@@ -848,6 +855,11 @@ class SawtnaStore {
       return { ok: false, error: 'الغرفة الخاصة تتطلب كلمة مرور من 3 أحرف أو أرقام على الأقل.' };
     }
 
+    const coverCheck = validateMediaUrlInput(payload.coverImage);
+    if (!coverCheck.valid) {
+      return { ok: false, error: 'رابط صورة الغرفة غير صالح.' };
+    }
+
     const roomId = `room_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const roomNumber = Math.floor(10000 + Math.random() * 89999);
     const theme =
@@ -862,7 +874,7 @@ class SawtnaStore {
       description:
         (payload.description || '').trim().slice(0, 240) ||
         'غرفة صوتية دائمة للحوار والتفاعل وتبادل الهدايا والألعاب.',
-      coverImage: payload.coverImage?.slice(0, 500) || theme.imageUrl,
+      coverImage: coverCheck.value || theme.imageUrl,
       backgroundId: theme.id,
       announcement:
         (payload.announcement || '').trim().slice(0, 240) ||
@@ -1546,6 +1558,7 @@ class SawtnaStore {
       maxSeats?: number;
       micAccessMode?: 'open' | 'request_only';
       backgroundId?: string;
+      coverImage?: string;
       announcement?: string;
       status?: 'live' | 'ended';
       transferHostUid?: string;
@@ -1626,6 +1639,18 @@ class SawtnaStore {
           room.backgroundId = theme.id;
           room.coverImage = theme.imageUrl;
         }
+      }
+    }
+    if (patch.coverImage !== undefined) {
+      const coverCheck = validateMediaUrlInput(patch.coverImage);
+      if (!coverCheck.valid) {
+        return { ok: false, error: 'رابط صورة الغرفة غير صالح.' };
+      }
+      if (coverCheck.value) {
+        room.coverImage = coverCheck.value;
+      } else {
+        const theme = ROOM_THEMES_CATALOG.find((t) => t.id === room.backgroundId) ?? ROOM_THEMES_CATALOG[0];
+        room.coverImage = theme.imageUrl;
       }
     }
     let systemMessage: RoomMessage | undefined;
@@ -2817,11 +2842,19 @@ class SawtnaStore {
     }
 
     const uploadUrls = collectGiftUploadUrls(this.data.giftCatalog);
-    const missingMediaUrls = uploadUrls.filter((url) => {
+    const missingGiftUrls = uploadUrls.filter((url) => {
       const filename = url.slice('/uploads/gifts/'.length);
       if (!filename || filename.includes('..') || filename.includes('/')) return false;
       return !fs.existsSync(path.join(giftUploadsDir, filename));
     });
+    const roomUploadsDir = path.resolve(path.dirname(giftUploadsDir), 'rooms');
+    const roomUploadUrls = collectRoomUploadUrls(Object.values(this.data.rooms));
+    const missingRoomUrls = roomUploadUrls.filter((url) => {
+      const filename = url.slice('/uploads/rooms/'.length);
+      if (!filename || filename.includes('..') || filename.includes('/')) return false;
+      return !fs.existsSync(path.join(roomUploadsDir, filename));
+    });
+    const missingMediaUrls = Array.from(new Set([...missingGiftUrls, ...missingRoomUrls]));
 
     const rooms = Object.values(this.data.rooms)
       .sort((a, b) => b.createdAt - a.createdAt)

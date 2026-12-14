@@ -8,18 +8,39 @@ export function isLocalGiftUploadUrl(url?: string): url is string {
   );
 }
 
+export function isLocalRoomUploadUrl(url?: string): url is string {
+  if (!url) return false;
+  return /^\/uploads\/rooms\/room_[a-zA-Z0-9_\-]+\.(png|jpg|jpeg|webp|gif)$/i.test(
+    url.trim()
+  );
+}
+
+export function isLocalPersistableUploadUrl(url?: string): url is string {
+  return isLocalGiftUploadUrl(url) || isLocalRoomUploadUrl(url);
+}
+
 export function giftUploadUrlToMediaId(url: string): string {
-  const clean = url.trim().replace(/^\/uploads\/gifts\//, '');
+  const clean = url.trim().replace(/^\/uploads\/(gifts|rooms)\//, '');
   return clean.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 128) || 'gift_media';
 }
 
 export function extractMediaMetaFromUrl(url: string): {
   filename: string;
   mimeType: string;
+  folder: 'gifts' | 'rooms';
 } | null {
   const trimmed = url.trim();
-  if (!isLocalGiftUploadUrl(trimmed)) return null;
-  const filename = trimmed.slice('/uploads/gifts/'.length);
+  let folder: 'gifts' | 'rooms' | null = null;
+  let filename = '';
+  if (/^\/uploads\/gifts\/gift_[a-zA-Z0-9_\-]+\.(png|jpg|jpeg|webp|gif|mp4|webm|mov)$/i.test(trimmed)) {
+    folder = 'gifts';
+    filename = trimmed.slice('/uploads/gifts/'.length);
+  } else if (/^\/uploads\/rooms\/room_[a-zA-Z0-9_\-]+\.(png|jpg|jpeg|webp|gif)$/i.test(trimmed)) {
+    folder = 'rooms';
+    filename = trimmed.slice('/uploads/rooms/'.length);
+  } else {
+    return null;
+  }
   const ext = filename.split('.').pop()?.toLowerCase() || '';
   const mimeMap: Record<string, string> = {
     png: 'image/png',
@@ -33,7 +54,7 @@ export function extractMediaMetaFromUrl(url: string): {
   };
   const mimeType = mimeMap[ext];
   if (!mimeType) return null;
-  return { filename, mimeType };
+  return { filename, mimeType, folder };
 }
 
 export function chunkBase64String(base64: string, chunkSize = 360_000): string[] {
@@ -209,6 +230,7 @@ export function mergeRoomsSnapshots(
     if (
       nextRoom.title !== current.title ||
       nextRoom.backgroundId !== current.backgroundId ||
+      nextRoom.coverImage !== current.coverImage ||
       nextRoom.roomLevel !== current.roomLevel ||
       nextRoom.status !== current.status ||
       nextRoom.hostId !== current.hostId
@@ -228,4 +250,21 @@ export function collectGiftUploadUrls(catalog: GiftItem[]): string[] {
     if (isLocalGiftUploadUrl(g.videoUrl)) urls.add(g.videoUrl.trim());
   }
   return Array.from(urls);
+}
+
+export function collectRoomUploadUrls(rooms: VoiceRoom[]): string[] {
+  const urls = new Set<string>();
+  for (const r of rooms) {
+    if (isLocalRoomUploadUrl(r.coverImage)) urls.add(r.coverImage.trim());
+  }
+  return Array.from(urls);
+}
+
+export function collectPersistableMediaUrls(
+  catalog: GiftItem[],
+  rooms: VoiceRoom[] = []
+): string[] {
+  return Array.from(
+    new Set([...collectGiftUploadUrls(catalog), ...collectRoomUploadUrls(rooms)])
+  );
 }

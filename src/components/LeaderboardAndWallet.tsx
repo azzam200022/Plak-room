@@ -211,8 +211,20 @@ export function WalletView({
               key={gift.id}
               className="studio-card flex flex-col items-center justify-between rounded-2xl p-4 text-center"
             >
-              <div className="flex flex-col items-center">
-                <GiftSvg giftId={gift.id} imageUrl={gift.imageUrl} alt={gift.name} className="h-16 w-16" />
+              <div className="flex w-full flex-col items-center">
+                {gift.imageUrl ? (
+                  <div className="h-24 w-full overflow-hidden rounded-xl bg-black/25">
+                    <GiftSvg
+                      giftId={gift.id}
+                      imageUrl={gift.imageUrl}
+                      alt={gift.name}
+                      fillMode="cover"
+                      className="h-full w-full"
+                    />
+                  </div>
+                ) : (
+                  <GiftSvg giftId={gift.id} imageUrl={gift.imageUrl} alt={gift.name} className="h-20 w-20" />
+                )}
                 <h3 className="mt-3 text-sm font-bold text-white">{gift.name}</h3>
                 <p className="mt-0.5 text-xs text-slate-400">{gift.subtitle}</p>
                 <p className="mt-2.5 font-mono-num text-xs font-semibold text-amber-400">

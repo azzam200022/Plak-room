@@ -172,3 +172,28 @@ test('preview events and custom image-only gifts trigger cinematic showcase imme
   assert.equal(customImageRes.mode, 'cinematic_vip');
   assert.equal(customImageRes.state.activeVip?.event.gift.imageUrl, '/uploads/gifts/portrait.png');
 });
+
+test('syncActiveVipDuration extends active video showcase expiry so longer videos play completely', async () => {
+  const { syncActiveVipDuration } = await import('./giftQueue');
+  const initial = enqueueGiftEvent(
+    createInitialGiftQueueState(),
+    {
+      ...makeEvent('vid_long', 'rose', 'u1', 'u2', 1, 1000),
+      gift: {
+        id: 'gift_custom_long_vid',
+        name: 'فيديو طويل',
+        subtitle: '',
+        price: 500,
+        tier: 'royal',
+        accentHex: '#F59E0B',
+        videoUrl: '/uploads/gifts/long.mp4',
+        enabled: true,
+      },
+    },
+    1000
+  );
+  const startedAt = initial.state.activeVip!.startedAt;
+  const extended = syncActiveVipDuration(initial.state, startedAt, 24500, 2200);
+  assert.equal(extended.activeVip?.durationMs, 24500);
+  assert.ok((extended.activeVip?.expiresAt ?? 0) >= 2200 + 24500 + 1500);
+});

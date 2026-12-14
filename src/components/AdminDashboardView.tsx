@@ -1128,7 +1128,8 @@ export function AdminDashboardView({
                     giftId="custom_preview"
                     imageUrl={newGiftImageUrl}
                     alt={newGiftName || 'معاينة'}
-                    className="h-10 max-w-[72px] w-auto shrink-0 bg-black/40 p-0.5"
+                    fillMode="cover"
+                    className="h-12 w-12 shrink-0 rounded-xl overflow-hidden bg-black/40"
                   />
                 )}
               </div>
@@ -1221,7 +1222,8 @@ export function AdminDashboardView({
                       giftId={g.id}
                       imageUrl={g.imageUrl}
                       alt={g.name}
-                      className={g.imageUrl ? 'h-10 max-w-[68px] w-auto shrink-0' : 'h-10 w-10 shrink-0 rounded-xl bg-white/[0.04] p-0.5'}
+                      fillMode="cover"
+                      className={g.imageUrl ? 'h-12 w-12 shrink-0 rounded-xl overflow-hidden' : 'h-12 w-12 shrink-0 rounded-xl bg-white/[0.04]'}
                     />
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">

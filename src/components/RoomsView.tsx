@@ -16,6 +16,7 @@ import {
   Users,
 } from 'lucide-react';
 import type { RoomCategory, RoomLanguage, RoomPrivacy, VoiceRoom } from '../types';
+import { sanitizeDisplayMediaUrl } from '../utils/giftMediaLayout';
 
 interface RoomsViewProps {
   currentUserUid: string;
@@ -269,9 +270,9 @@ export function RoomsView({
                 data-testid={`my-room-card-${myRoom.id}`}
                 className="group relative h-28 w-full overflow-hidden rounded-2xl border border-amber-400/50 bg-[#140D2A] shadow-[0_14px_30px_-14px_rgba(245,158,11,0.45)]"
               >
-                {myRoom.coverImage ? (
+                {sanitizeDisplayMediaUrl(myRoom.coverImage) ? (
                   <img
-                    src={myRoom.coverImage}
+                    src={sanitizeDisplayMediaUrl(myRoom.coverImage) || ''}
                     alt={myRoom.title}
                     referrerPolicy="no-referrer"
                     className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
@@ -384,9 +385,9 @@ export function RoomsView({
                       : 'border-white/10 hover:border-amber-400/55'
                   }`}
                 >
-                  {room.coverImage ? (
+                  {sanitizeDisplayMediaUrl(room.coverImage) ? (
                     <img
-                      src={room.coverImage}
+                      src={sanitizeDisplayMediaUrl(room.coverImage) || ''}
                       alt={room.title}
                       referrerPolicy="no-referrer"
                       className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"

@@ -185,6 +185,36 @@ export function enqueueGiftEvent(
   };
 }
 
+export function syncActiveVipDuration(
+  state: GiftQueueState,
+  startedAt: number,
+  actualDurationMs: number,
+  now = Date.now()
+): GiftQueueState {
+  if (!state.activeVip || state.activeVip.startedAt !== startedAt) {
+    return state;
+  }
+  if (!Number.isFinite(actualDurationMs) || actualDurationMs <= 0) {
+    return state;
+  }
+  const safeDuration = Math.min(90000, Math.max(1500, Math.ceil(actualDurationMs)));
+  const targetExpiresAt = Math.max(state.activeVip.expiresAt, now + safeDuration + 1500);
+  if (
+    targetExpiresAt <= state.activeVip.expiresAt &&
+    safeDuration <= state.activeVip.durationMs
+  ) {
+    return state;
+  }
+  return {
+    ...state,
+    activeVip: {
+      ...state.activeVip,
+      durationMs: Math.max(state.activeVip.durationMs, safeDuration),
+      expiresAt: targetExpiresAt,
+    },
+  };
+}
+
 export function completeActiveVip(state: GiftQueueState, now = Date.now()): GiftQueueState {
   if (state.vipQueue.length === 0) {
     return {

@@ -51,6 +51,7 @@ import {
   createInitialGiftQueueState,
   dismissExpiredBanners,
   enqueueGiftEvent,
+  syncActiveVipDuration,
   type GiftQueueState,
 } from './utils/giftQueue';
 import { loadGiftPreferences, saveGiftPreferences } from './utils/giftAudio';
@@ -110,6 +111,7 @@ import {
 } from './services/localPersistenceBackup';
 import {
   extractPersistableGiftChanges,
+  isLocalGiftUploadUrl,
   mergeGiftCatalogSnapshots,
   mergeRoomsSnapshots,
 } from './utils/persistenceSync';
@@ -307,7 +309,7 @@ function AppShell() {
         missingMediaUrls.map(async (mediaUrl) => {
           try {
             let blob = await loadMediaBlobBackup(mediaUrl);
-            if (!blob && auth.currentUser?.emailVerified) {
+            if (!blob && auth.currentUser?.emailVerified && isLocalGiftUploadUrl(mediaUrl)) {
               blob = await fetchGiftMediaFromFirestore(mediaUrl);
               if (blob) {
                 await saveMediaBlobBackup(mediaUrl, blob.mimeType, blob.bytes);
@@ -1032,11 +1034,20 @@ function AppShell() {
     }
   };
 
-  const handleSendRoomMessage = (text: string, replyTo?: RoomMessageReply) => {
+  const handleSendRoomMessage = (text: string, replyTo?: RoomMessageReply, imageUrl?: string) => {
     if (!activeRoomId) return;
     const msgId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'chat:send', roomId: activeRoomId, id: msgId, text, replyTo }));
+      wsRef.current.send(
+        JSON.stringify({
+          type: 'chat:send',
+          roomId: activeRoomId,
+          id: msgId,
+          text,
+          imageUrl,
+          replyTo,
+        })
+      );
     } else {
       const localMsg: RoomMessage = {
         id: msgId,
@@ -1046,7 +1057,8 @@ function AppShell() {
         senderAvatar: currentUser.avatarUrl,
         isPrimaryOwner: isUserPrimaryOwner(currentUser),
         text,
-        type: 'chat',
+        type: imageUrl ? 'image' : 'chat',
+        imageUrl,
         replyTo,
         createdAt: Date.now(),
       };
@@ -1147,6 +1159,7 @@ function AppShell() {
     password?: string;
     language: RoomLanguage;
     backgroundId: string;
+    coverImage?: string;
     announcement: string;
     isLiveBroadcast: boolean;
     micAccessMode: 'open' | 'request_only';
@@ -1690,6 +1703,9 @@ function AppShell() {
         preferences={giftPreferences}
         drawerOpen={giftDrawerState.open}
         onSkipVip={() => setGiftQueue((prev) => completeActiveVip(prev, Date.now()))}
+        onSyncVipDuration={(startedAt, actualDurationMs) =>
+          setGiftQueue((prev) => syncActiveVipDuration(prev, startedAt, actualDurationMs, Date.now()))
+        }
       />
 
       {activeRoom && (
@@ -1784,6 +1800,7 @@ function AppShell() {
 
       <CreateRoomModal
         isOpen={showCreateRoomModal}
+        currentUserUid={currentUser.uid}
         categories={categories}
         ownedThemes={currentUser.ownedThemes ?? []}
         onClose={() => setShowCreateRoomModal(false)}

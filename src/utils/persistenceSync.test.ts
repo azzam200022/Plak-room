@@ -6,10 +6,13 @@ import type { GiftItem, VoiceRoom } from '../types';
 import {
   chunkBase64String,
   collectGiftUploadUrls,
+  collectPersistableMediaUrls,
+  collectRoomUploadUrls,
   extractMediaMetaFromUrl,
   extractPersistableGiftChanges,
   giftUploadUrlToMediaId,
   isLocalGiftUploadUrl,
+  isLocalRoomUploadUrl,
   mergeGiftCatalogSnapshots,
   mergeRoomsSnapshots,
   reassembleBase64Chunks,
@@ -86,6 +89,7 @@ test('user-created permanent rooms reconcile after server restart without duplic
     id: 'room_user_perm_1',
     roomNumber: 88210,
     title: 'مجلس السمر الدائم',
+    coverImage: '/uploads/rooms/room_17654321_99aabbcc.png',
     hostId: 'uid_zzam_real',
     hostName: 'صاحب الغرفة',
     maxSeats: 10,
@@ -110,6 +114,7 @@ test('user-created permanent rooms reconcile after server restart without duplic
   assert.equal(merged.changed, true);
   assert.ok(merged.rooms['room_user_perm_1']);
   assert.equal(merged.rooms['room_user_perm_1'].title, 'مجلس السمر الدائم');
+  assert.equal(merged.rooms['room_user_perm_1'].coverImage, '/uploads/rooms/room_17654321_99aabbcc.png');
   assert.equal(merged.rooms['room_user_deleted'], undefined);
 
   // Re-running with same room metadata produces no spurious churn
@@ -120,19 +125,38 @@ test('user-created permanent rooms reconcile after server restart without duplic
     seedIds
   );
   assert.equal(secondPass.changed, false);
+
+  // Updating coverImage reconciles cleanly
+  const thirdPass = mergeRoomsSnapshots(
+    merged.rooms,
+    [{ ...userRoom, coverImage: '/uploads/rooms/room_17654329_11223344.webp' }],
+    ['room_user_deleted'],
+    seedIds
+  );
+  assert.equal(thirdPass.changed, true);
+  assert.equal(thirdPass.rooms['room_user_perm_1'].coverImage, '/uploads/rooms/room_17654329_11223344.webp');
 });
 
-test('gift upload URL extraction and base64 chunk reassembly preserve binary payload identity', () => {
+test('gift and room upload URL extraction and base64 chunk reassembly preserve binary payload identity', () => {
   const imgUrl = '/uploads/gifts/gift_17654321_99aabbcc.png';
   const vidUrl = '/uploads/gifts/gift_17654322_11223344.mp4';
+  const roomUrl = '/uploads/rooms/room_17654323_55667788.webp';
   assert.equal(isLocalGiftUploadUrl(imgUrl), true);
   assert.equal(isLocalGiftUploadUrl('https://example.com/a.png'), false);
   assert.equal(isLocalGiftUploadUrl('/uploads/gifts/../etc/passwd'), false);
+  assert.equal(isLocalRoomUploadUrl(roomUrl), true);
+  assert.equal(isLocalRoomUploadUrl(imgUrl), false);
 
   const meta = extractMediaMetaFromUrl(vidUrl);
   assert.deepEqual(meta, {
     filename: 'gift_17654322_11223344.mp4',
     mimeType: 'video/mp4',
+    folder: 'gifts',
+  });
+  assert.deepEqual(extractMediaMetaFromUrl(roomUrl), {
+    filename: 'room_17654323_55667788.webp',
+    mimeType: 'image/webp',
+    folder: 'rooms',
   });
   assert.equal(giftUploadUrlToMediaId(imgUrl), 'gift_17654321_99aabbcc_png');
 
@@ -149,6 +173,18 @@ test('gift upload URL extraction and base64 chunk reassembly preserve binary pay
     },
   ]);
   assert.deepEqual(urls, [imgUrl, vidUrl]);
+
+  const roomUrls = collectRoomUploadUrls([
+    { ...INITIAL_ROOMS[0], coverImage: roomUrl },
+  ]);
+  assert.deepEqual(roomUrls, [roomUrl]);
+  assert.deepEqual(
+    collectPersistableMediaUrls(
+      [{ id: 'g', name: 'g', subtitle: '', price: 1, tier: 'classic', accentHex: '#fff', imageUrl: imgUrl }],
+      [{ ...INITIAL_ROOMS[0], coverImage: roomUrl }]
+    ),
+    [imgUrl, roomUrl]
+  );
 
   const sample = 'ABCDEFGHIJKLMNO1234567890';
   const chunks = chunkBase64String(sample, 6);

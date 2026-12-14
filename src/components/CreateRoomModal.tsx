@@ -1,11 +1,15 @@
-import { useState, type FormEvent } from 'react';
-import { Crown, Lock, Mic, Sparkles, X } from 'lucide-react';
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { Crown, ImagePlus, Loader2, Lock, Mic, Sparkles, Trash2, X } from 'lucide-react';
 import type { RoomCategory, RoomLanguage, RoomPrivacy } from '../types';
 import { ROOM_THEMES_CATALOG } from '../data/themesRegistry';
 import { validateRoomCreation } from '../utils/roomLogic';
+import { uploadUserImageApi } from '../services/apiClient';
+import { saveMediaBlobBackup } from '../services/localPersistenceBackup';
+import { sanitizeDisplayMediaUrl } from '../utils/giftMediaLayout';
 
 interface CreateRoomModalProps {
   isOpen: boolean;
+  currentUserUid: string;
   categories: Exclude<RoomCategory, 'الكل'>[];
   ownedThemes: string[];
   onClose: () => void;
@@ -18,6 +22,7 @@ interface CreateRoomModalProps {
     password?: string;
     language: RoomLanguage;
     backgroundId: string;
+    coverImage?: string;
     announcement: string;
     isLiveBroadcast: boolean;
     micAccessMode: 'open' | 'request_only';
@@ -26,6 +31,7 @@ interface CreateRoomModalProps {
 
 export function CreateRoomModal({
   isOpen,
+  currentUserUid,
   categories,
   ownedThemes,
   onClose,
@@ -42,11 +48,42 @@ export function CreateRoomModal({
   const [language, setLanguage] = useState<RoomLanguage>('ar');
   const [micAccessMode, setMicAccessMode] = useState<'open' | 'request_only'>('open');
   const [backgroundId, setBackgroundId] = useState(ROOM_THEMES_CATALOG[0].id);
+  const [coverImage, setCoverImage] = useState('');
+  const [uploadingCover, setUploadingCover] = useState(false);
   const [isLiveBroadcast, setIsLiveBroadcast] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const coverFileInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!isOpen) return null;
+
+  const handleCoverUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!/^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.type)) {
+      setError('يرجى اختيار صورة بصيغة PNG أو JPG أو WebP أو GIF.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError('حجم صورة الغرفة يجب ألا يتجاوز 5 ميجابايت.');
+      return;
+    }
+    setError('');
+    setUploadingCover(true);
+    try {
+      const [res, bytes] = await Promise.all([
+        uploadUserImageApi(currentUserUid, file, 'room'),
+        file.arrayBuffer(),
+      ]);
+      await saveMediaBlobBackup(res.url, file.type, bytes);
+      setCoverImage(res.url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر رفع صورة الغرفة.');
+    } finally {
+      setUploadingCover(false);
+    }
+  };
 
   const availableThemes = ROOM_THEMES_CATALOG.filter(
     (t) => t.price === 0 || ownedThemes.includes(t.id)
@@ -76,6 +113,7 @@ export function CreateRoomModal({
       password: privacy === 'private' ? password.trim() : undefined,
       language,
       backgroundId,
+      coverImage: coverImage || undefined,
       announcement: announcement.trim(),
       isLiveBroadcast,
       micAccessMode,
@@ -90,6 +128,7 @@ export function CreateRoomModal({
     setDescription('');
     setAnnouncement('');
     setPassword('');
+    setCoverImage('');
     setError('');
     onClose();
   };
@@ -284,6 +323,70 @@ export function CreateRoomModal({
                 );
               })}
             </div>
+          </div>
+
+          <div>
+            <span className="mb-1.5 block text-xs font-semibold text-slate-300">
+              صورة الغرفة الخاصة (اختياري)
+            </span>
+            <input
+              ref={coverFileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              data-testid="create-room-cover-input"
+              onChange={(e) => void handleCoverUpload(e)}
+              className="hidden"
+            />
+            {sanitizeDisplayMediaUrl(coverImage) ? (
+              <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-amber-400/40 bg-[#120A26] p-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <img
+                    src={sanitizeDisplayMediaUrl(coverImage) || ''}
+                    alt="معاينة صورة الغرفة"
+                    data-testid="create-room-cover-preview"
+                    className="h-12 w-16 shrink-0 rounded-xl object-cover border border-white/10"
+                  />
+                  <div className="min-w-0 text-[11px]">
+                    <p className="font-bold text-amber-200">تم رفع صورة الغرفة</p>
+                    <p className="truncate text-slate-400">تظهر في بطاقة الغرفة والخلفية</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => coverFileInputRef.current?.click()}
+                    disabled={uploadingCover}
+                    className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-[10px] font-bold text-slate-200 hover:bg-white/10"
+                  >
+                    تغيير
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="create-room-clear-cover-btn"
+                    onClick={() => setCoverImage('')}
+                    aria-label="إزالة صورة الغرفة"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-rose-500/15 text-rose-300 hover:bg-rose-500/25"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                data-testid="create-room-cover-btn"
+                disabled={uploadingCover}
+                onClick={() => coverFileInputRef.current?.click()}
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-dashed border-amber-300/35 bg-[#120A26] px-3 py-2 text-xs font-semibold text-amber-200 hover:border-amber-300/70 hover:bg-amber-500/10 disabled:opacity-60"
+              >
+                {uploadingCover ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <ImagePlus className="h-4 w-4" aria-hidden="true" />
+                )}
+                <span>{uploadingCover ? 'جارٍ رفع الصورة...' : 'رفع صورة للغرفة من جهازك'}</span>
+              </button>
+            )}
           </div>
 
           <div>

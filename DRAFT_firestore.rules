@@ -167,12 +167,13 @@ service cloud.firestore {
 
     function isValidRoomMessage(data) {
       return data.keys().hasAll(['roomId', 'senderId', 'senderName', 'text', 'type', 'createdAt'])
-        && data.keys().hasOnly(['roomId', 'senderId', 'senderName', 'text', 'type', 'giftId', 'giftCoins', 'createdAt'])
+        && data.keys().hasOnly(['roomId', 'senderId', 'senderName', 'text', 'type', 'imageUrl', 'giftId', 'giftCoins', 'createdAt'])
         && isValidId(data.roomId)
         && isValidId(data.senderId)
         && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 50
         && data.text is string && data.text.size() >= 1 && data.text.size() <= 400
-        && data.type in ['chat', 'gift', 'system', 'join', 'leave', 'announcement']
+        && data.type in ['chat', 'image', 'gift', 'system', 'join', 'leave', 'announcement']
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 600))
         && (!('giftId' in data) || (data.giftId is string && data.giftId.size() <= 40))
         && (!('giftCoins' in data) || (data.giftCoins is number && data.giftCoins >= 0))
         && data.createdAt is timestamp;
@@ -375,7 +376,7 @@ service cloud.firestore {
 
     // Voice Rooms
     match /rooms/{roomId} {
-      allow get: if isValidId(roomId) && existing().status in ['live', 'ended'];
+      allow get: if isValidId(roomId) && (resource == null || existing().status in ['live', 'ended']);
       allow list: if resource.data.status in ['live', 'ended'];
       allow create: if isValidId(roomId)
         && isVerifiedUser()
@@ -633,7 +634,7 @@ service cloud.firestore {
 
     // Gift Catalog (Admin-managed persistent catalog)
     match /giftCatalog/{giftId} {
-      allow get: if isValidId(giftId) && existing().enabled in [true, false];
+      allow get: if isValidId(giftId) && (resource == null || existing().enabled in [true, false]);
       allow list: if resource.data.enabled in [true, false];
       allow create: if isValidId(giftId)
         && isAdmin()
@@ -652,7 +653,7 @@ service cloud.firestore {
 
     // Persisted Gift Media Chunks (for uploaded video gifts)
     match /giftMedia/{mediaId} {
-      allow get: if isValidId(mediaId) && existing().totalChunks >= 1;
+      allow get: if isValidId(mediaId) && (resource == null || existing().totalChunks >= 1);
       allow list: if resource.data.totalChunks >= 1;
       allow create: if isValidId(mediaId)
         && isAdmin()

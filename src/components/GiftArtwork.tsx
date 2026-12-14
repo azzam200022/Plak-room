@@ -2,35 +2,29 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Sparkles, X } from 'lucide-react';
 import type { GiftItem, GiftPreferences } from '../types';
-
-function sanitizeDisplayMediaUrl(raw?: string): string | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.includes('..') || /[\s\\]/.test(trimmed)) return null;
-  if (/^\/(uploads|assets|src\/assets)\/[a-zA-Z0-9_.\-\/]+$/.test(trimmed)) {
-    return trimmed;
-  }
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return parsed.toString();
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
+import type { ActiveComboBanner, ActiveVipShowcase } from '../utils/giftQueue';
+import { scheduleGiftSfx } from '../utils/giftAudio';
+import {
+  computeGiftShowcaseFrame,
+  detectGiftMediaOrientation,
+  getGiftEdgeFeatherMaskStyle,
+  getGiftShowcaseMaskStyle,
+  getGiftStageBottomFadeMaskStyle,
+  sanitizeDisplayMediaUrl,
+} from '../utils/giftMediaLayout';
 
 export function GiftSvg({
   giftId,
   imageUrl,
   alt,
   className = 'w-12 h-12',
+  fillMode = 'cover',
 }: {
   giftId: string;
   imageUrl?: string;
   alt?: string;
   className?: string;
+  fillMode?: 'cover' | 'contain';
 }) {
   const uid = useId().replace(/:/g, '');
   const [imgFailed, setImgFailed] = useState(false);
@@ -56,7 +50,7 @@ export function GiftSvg({
         decoding="async"
         referrerPolicy="no-referrer"
         onError={() => setImgFailed(true)}
-        className={`${className} object-contain`}
+        className={`${className} ${fillMode === 'cover' ? 'object-cover' : 'object-contain'}`}
       />
     );
   }
@@ -762,13 +756,6 @@ export function GiftSvg({
   }
 }
 
-import type { ActiveComboBanner, ActiveVipShowcase } from '../utils/giftQueue';
-import { scheduleGiftSfx } from '../utils/giftAudio';
-import {
-  detectGiftMediaOrientation,
-  getGiftShowcaseMaskStyle,
-} from '../utils/giftMediaLayout';
-
 interface Particle {
   x: number;
   y: number;
@@ -818,6 +805,7 @@ export function GiftCelebrationOverlay({
   preferences,
   drawerOpen: _drawerOpen = false,
   onSkipVip,
+  onSyncVipDuration,
 }: {
   activeVip: ActiveVipShowcase | null;
   activeBanners: ActiveComboBanner[];
@@ -825,19 +813,64 @@ export function GiftCelebrationOverlay({
   preferences: GiftPreferences;
   drawerOpen?: boolean;
   onSkipVip?: () => void;
+  onSyncVipDuration?: (startedAt: number, actualDurationMs: number) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const layerARef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const videoCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [videoDims, setVideoDims] = useState<{ width: number; height: number } | null>(null);
+  const [videoDecodeFailed, setVideoDecodeFailed] = useState(false);
   const [imageDims, setImageDims] = useState<{ width: number; height: number } | null>(null);
   const [imageFailed, setImageFailed] = useState(false);
+  const [stageBounds, setStageBounds] = useState<{ width: number; height: number }>(() => {
+    if (typeof window === 'undefined') return { width: 430, height: 860 };
+    return {
+      width: Math.min(430, window.innerWidth),
+      height: Math.min(860, window.innerHeight),
+    };
+  });
+
+  useEffect(() => {
+    const container = layerARef.current;
+    if (!container) return;
+    const updateBounds = () => {
+      const rect = container.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setStageBounds((prev) =>
+          Math.abs(prev.width - rect.width) < 1 && Math.abs(prev.height - rect.height) < 1
+            ? prev
+            : { width: Math.round(rect.width), height: Math.round(rect.height) }
+        );
+      }
+    };
+    updateBounds();
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(updateBounds);
+      observer.observe(container);
+      return () => observer.disconnect();
+    }
+    window.addEventListener('resize', updateBounds);
+    return () => window.removeEventListener('resize', updateBounds);
+  }, []);
 
   useEffect(() => {
     setVideoDims(null);
+    setVideoDecodeFailed(false);
     setImageDims(null);
     setImageFailed(false);
   }, [activeVip?.event.id, activeVip?.startedAt, activeVip?.videoUrl, activeVip?.event.gift.imageUrl]);
+
+  useEffect(() => {
+    if (!activeVip?.videoUrl || videoDims) return;
+    const timer = window.setTimeout(() => {
+      const el = videoRef.current;
+      if (el && el.readyState >= 2 && el.videoWidth === 0 && (el.currentTime > 0.25 || el.ended)) {
+        setVideoDecodeFailed(true);
+      }
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [activeVip?.videoUrl, activeVip?.startedAt, videoDims]);
 
   // Sync VIP video mute/volume, autoplay fallback & high-quality canvas frame blitting
   // (Drawing into canvas prevents mobile browser Video Assistant blue overlay buttons while keeping crisp native quality)
@@ -894,6 +927,7 @@ export function GiftCelebrationOverlay({
     activeVip?.event.id,
     activeVip?.startedAt,
     activeVip?.videoUrl,
+    videoDecodeFailed,
     preferences.sfxMuted,
     preferences.sfxVolume,
   ]);
@@ -1052,18 +1086,35 @@ export function GiftCelebrationOverlay({
   const videoOrientation = videoDims
     ? detectGiftMediaOrientation(videoDims.width, videoDims.height)
     : 'landscape';
+  const videoFrame = videoDims
+    ? computeGiftShowcaseFrame({
+        mediaWidth: videoDims.width,
+        mediaHeight: videoDims.height,
+        viewportWidth: stageBounds.width,
+        viewportHeight: stageBounds.height,
+      })
+    : null;
 
-  const safeCustomImageUrl = activeVip?.videoUrl
+  const showVideoShowcase = Boolean(activeVip?.videoUrl && !videoDecodeFailed);
+  const safeCustomImageUrl = showVideoShowcase
     ? null
     : sanitizeDisplayMediaUrl(activeVip?.event.gift.imageUrl);
   const showCustomImageShowcase = Boolean(safeCustomImageUrl && !imageFailed);
   const imageOrientation = imageDims
     ? detectGiftMediaOrientation(imageDims.width, imageDims.height)
     : 'landscape';
+  const imageFrame = imageDims
+    ? computeGiftShowcaseFrame({
+        mediaWidth: imageDims.width,
+        mediaHeight: imageDims.height,
+        viewportWidth: stageBounds.width,
+        viewportHeight: stageBounds.height,
+      })
+    : null;
 
-  const isPortraitMedia =
-    (Boolean(activeVip?.videoUrl) && videoOrientation === 'portrait') ||
-    (showCustomImageShowcase && imageOrientation === 'portrait');
+  const edgeFeatherMaskStyle = getGiftEdgeFeatherMaskStyle();
+  const stageBottomFadeMaskStyle = getGiftStageBottomFadeMaskStyle();
+  const isMediaShowcase = Boolean(showVideoShowcase || showCustomImageShowcase);
 
   return (
     <>
@@ -1076,9 +1127,12 @@ export function GiftCelebrationOverlay({
         />
       ))}
 
-      {/* Layer A (z-[35]): Orientation-Adaptive Media & Particles (sits below z-[40] room header & mics so mics are never obscured) */}
+      {/* Layer A (z-[43]): Translucent gift & particles layered OVER mics (z-[40]) and chat (z-[42]) while remaining pointer-events-none */}
       <div
-        className="pointer-events-none fixed inset-0 m-auto z-[35] h-full w-full max-w-[430px] overflow-hidden md:h-[min(860px,calc(100dvh-2rem))] md:rounded-[2.25rem]"
+        ref={layerARef}
+        className="pointer-events-none fixed inset-0 m-auto z-[43] h-full w-full max-w-[430px] overflow-hidden md:h-[min(860px,calc(100dvh-2rem))] md:rounded-[2.25rem]"
+        style={edgeFeatherMaskStyle}
+        data-testid="gift-stage-edge-wrapper"
         aria-hidden="true"
       >
         <AnimatePresence>
@@ -1089,11 +1143,9 @@ export function GiftCelebrationOverlay({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.25 }}
-              className={`pointer-events-none absolute inset-0 overflow-hidden ${
-                activeVip.videoUrl && videoOrientation !== 'portrait'
-                  ? 'bg-[#070511]/35'
-                  : 'bg-transparent'
-              }`}
+              style={isMediaShowcase ? undefined : stageBottomFadeMaskStyle}
+              data-testid="gift-stage-bottom-fade"
+              className="pointer-events-none absolute inset-0 overflow-hidden bg-transparent"
             >
               {/* Particle Canvas (disabled automatically for video gifts or reducedEffects mode) */}
               {!activeVip.videoUrl && !preferences.reducedEffects && (
@@ -1109,11 +1161,11 @@ export function GiftCelebrationOverlay({
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0"
                 style={{
-                  background: `radial-gradient(circle at 50% 58%, ${activeVip.event.gift.accentHex}24 0%, rgba(245,158,11,0.08) 38%, transparent 74%)`,
+                  background: `radial-gradient(circle at 50% 54%, ${activeVip.event.gift.accentHex}24 0%, rgba(245,158,11,0.08) 38%, transparent 74%)`,
                 }}
               />
 
-              {activeVip.videoUrl ? (
+              {showVideoShowcase && activeVip.videoUrl ? (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                   <canvas
                     ref={videoCanvasRef}
@@ -1121,17 +1173,15 @@ export function GiftCelebrationOverlay({
                     data-orientation={videoOrientation}
                     aria-hidden="true"
                     style={{
-                      ...(videoDims
-                        ? { aspectRatio: `${videoDims.width} / ${videoDims.height}` }
+                      ...(videoFrame
+                        ? { width: `${videoFrame.width}px`, height: `${videoFrame.height}px` }
                         : {}),
                       ...getGiftShowcaseMaskStyle(videoOrientation),
                     }}
                     className={
-                      videoOrientation === 'portrait'
-                        ? 'pointer-events-none h-full w-full object-contain'
-                        : videoOrientation === 'landscape'
-                          ? 'pointer-events-none w-full h-auto max-h-full object-contain saturate-[1.06] drop-shadow-[0_18px_48px_rgba(0,0,0,0.8)]'
-                          : 'pointer-events-none max-h-[82%] max-w-[92%] w-auto h-auto object-contain saturate-[1.06]'
+                      videoFrame
+                        ? 'pointer-events-none block opacity-100 transition-opacity duration-200 saturate-[1.06] drop-shadow-[0_18px_48px_rgba(0,0,0,0.75)]'
+                        : 'pointer-events-none max-h-full max-w-full w-auto h-auto opacity-0 object-contain saturate-[1.06] drop-shadow-[0_18px_48px_rgba(0,0,0,0.75)]'
                     }
                   />
                   <video
@@ -1152,13 +1202,35 @@ export function GiftCelebrationOverlay({
                       if (el.videoWidth > 0 && el.videoHeight > 0) {
                         setVideoDims({ width: el.videoWidth, height: el.videoHeight });
                       }
+                      if (Number.isFinite(el.duration) && el.duration > 0 && activeVip) {
+                        onSyncVipDuration?.(activeVip.startedAt, Math.ceil(el.duration * 1000));
+                      }
                     }}
+                    onDurationChange={(e) => {
+                      const el = e.currentTarget;
+                      if (Number.isFinite(el.duration) && el.duration > 0 && activeVip) {
+                        onSyncVipDuration?.(activeVip.startedAt, Math.ceil(el.duration * 1000));
+                      }
+                    }}
+                    onPlaying={(e) => {
+                      const el = e.currentTarget;
+                      if (el.videoWidth > 0 && el.videoHeight > 0) {
+                        setVideoDims({ width: el.videoWidth, height: el.videoHeight });
+                      }
+                      if (Number.isFinite(el.duration) && el.duration > 0 && activeVip) {
+                        const remainingMs = Math.ceil(
+                          Math.max(1.5, el.duration - el.currentTime) * 1000
+                        );
+                        onSyncVipDuration?.(activeVip.startedAt, remainingMs);
+                      }
+                    }}
+                    onError={() => setVideoDecodeFailed(true)}
                     onEnded={() => onSkipVip?.()}
-                    className="pointer-events-none fixed bottom-0 right-0 h-[2px] w-[2px] opacity-[0.001]"
+                    className="pointer-events-none fixed bottom-0 right-0 h-12 w-12 opacity-[0.001]"
                   />
                 </div>
               ) : showCustomImageShowcase && safeCustomImageUrl ? (
-                /* Custom Uploaded Gift Image: portrait fades transparently at top so mics remain crystal clear */
+                /* Custom Uploaded Gift Image: transparent over mics at top and gradually transparent at bottom */
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                   <motion.img
                     src={safeCustomImageUrl}
@@ -1167,7 +1239,12 @@ export function GiftCelebrationOverlay({
                     referrerPolicy="no-referrer"
                     data-testid="vip-gift-image"
                     data-orientation={imageOrientation}
-                    style={getGiftShowcaseMaskStyle(imageOrientation)}
+                    style={{
+                      ...(imageFrame
+                        ? { width: `${imageFrame.width}px`, height: `${imageFrame.height}px` }
+                        : {}),
+                      ...getGiftShowcaseMaskStyle(imageOrientation),
+                    }}
                     onLoad={(e) => {
                       const img = e.currentTarget;
                       if (img.naturalWidth > 0 && img.naturalHeight > 0) {
@@ -1179,17 +1256,15 @@ export function GiftCelebrationOverlay({
                     animate={{ opacity: 1, scale: 1 }}
                     transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
                     className={
-                      imageOrientation === 'portrait'
-                        ? 'pointer-events-none h-full w-full object-contain drop-shadow-[0_24px_56px_rgba(0,0,0,0.8)]'
-                        : imageOrientation === 'landscape'
-                          ? 'pointer-events-none w-full h-auto max-h-full object-contain drop-shadow-[0_24px_56px_rgba(0,0,0,0.8)]'
-                          : 'pointer-events-none max-h-[64%] max-w-[88%] w-auto h-auto object-contain drop-shadow-[0_24px_56px_rgba(245,158,11,0.35)]'
+                      imageFrame
+                        ? 'pointer-events-none block object-contain drop-shadow-[0_24px_56px_rgba(0,0,0,0.8)]'
+                        : 'pointer-events-none max-h-full max-w-full w-auto h-auto object-contain drop-shadow-[0_24px_56px_rgba(0,0,0,0.8)]'
                     }
                   />
                 </div>
               ) : (
-                /* Sculpted High-Detail SVG Showcase: free-floating unboxed artwork below speaker seats */
-                <div className="pointer-events-none absolute inset-x-0 top-[252px] bottom-[148px] z-10 flex flex-col items-center justify-center px-4 text-center">
+                /* Sculpted High-Detail SVG Showcase: free-floating unboxed artwork safely between mics and skip/last-msg */
+                <div className="pointer-events-none absolute inset-x-0 top-[252px] bottom-[214px] z-10 flex flex-col items-center justify-center px-4 text-center">
                   {/* Tier Ribbon */}
                   <motion.div
                     initial={{ opacity: 0, y: -12 }}
@@ -1244,6 +1319,7 @@ export function GiftCelebrationOverlay({
                         giftId={activeVip.event.gift.id}
                         imageUrl={activeVip.event.gift.imageUrl}
                         alt={activeVip.event.gift.name}
+                        fillMode="contain"
                         className="h-44 w-44 drop-shadow-[0_24px_48px_rgba(245,158,11,0.45)]"
                       />
                     </motion.div>
@@ -1290,54 +1366,50 @@ export function GiftCelebrationOverlay({
               data-testid="gift-celebration-banner"
               className="pointer-events-none absolute inset-0 overflow-hidden bg-transparent"
             >
-              {(activeVip.videoUrl || showCustomImageShowcase) && (
-                <motion.div
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.08, duration: 0.3 }}
-                  data-testid="vip-gift-title-badge"
-                  className={`pointer-events-none absolute left-1/2 z-20 inline-flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-amber-300/40 bg-[#131029]/88 px-3.5 py-1.5 text-[11px] font-semibold tracking-wide text-amber-200 shadow-lg backdrop-blur-md ${
-                    isPortraitMedia ? 'bottom-[62px]' : 'bottom-[154px]'
-                  }`}
-                >
-                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
-                  <span>{activeVip.event.gift.name}</span>
-                  {activeVip.event.quantity > 1 && (
-                    <span className="font-mono-num text-white">×{activeVip.event.quantity}</span>
-                  )}
-                  <span aria-hidden="true" className="text-slate-500">·</span>
-                  <span className="text-amber-300">
-                    <span className="font-mono-num">
-                      +{activeVip.event.totalCoins.toLocaleString('en-US')}
-                    </span>{' '}
-                    عملة
-                  </span>
-                </motion.div>
-              )}
-
-              {/* Optional Skip & Queue Controls (anchored cleanly at bottom, never covering mics) */}
-              <div
-                className={`pointer-events-none absolute left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 ${
-                  isPortraitMedia ? 'bottom-5' : 'bottom-[104px]'
-                }`}
-              >
-                {vipQueueCount > 0 && (
-                  <span className="rounded-xl border border-amber-300/40 bg-[#131029]/95 px-3 py-2 text-xs font-semibold text-amber-200 backdrop-blur-md shadow-lg">
-                    <span className="font-mono-num">+{vipQueueCount}</span> في الطابور
-                  </span>
-                )}
-                {onSkipVip && (
-                  <button
-                    type="button"
-                    onClick={onSkipVip}
-                    data-testid="skip-vip-gift-btn"
-                    aria-label="تخطي العرض السينمائي"
-                    className="pointer-events-auto inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-200/20 bg-[#161230]/92 px-3.5 py-1.5 text-xs font-medium text-slate-100 shadow-lg backdrop-blur-md hover:bg-[#211C42]"
+              {/* Gift Title Badge + Skip & Queue Controls (stacked cleanly above bottom chat bar & last message) */}
+              <div className="pointer-events-none absolute inset-x-0 bottom-[174px] z-30 flex flex-col items-center gap-1.5 px-4">
+                {(activeVip.videoUrl || showCustomImageShowcase) && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: 0.08, duration: 0.3 }}
+                    data-testid="vip-gift-title-badge"
+                    className="pointer-events-none inline-flex max-w-full items-center gap-2 whitespace-nowrap rounded-full border border-amber-300/40 bg-[#131029]/88 px-3.5 py-1.5 text-[11px] font-semibold tracking-wide text-amber-200 shadow-lg backdrop-blur-md"
                   >
-                    <X className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>تخطي العرض</span>
-                  </button>
+                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+                    <span className="truncate">{activeVip.event.gift.name}</span>
+                    {activeVip.event.quantity > 1 && (
+                      <span className="font-mono-num text-white">×{activeVip.event.quantity}</span>
+                    )}
+                    <span aria-hidden="true" className="text-slate-500">·</span>
+                    <span className="text-amber-300">
+                      <span className="font-mono-num">
+                        +{activeVip.event.totalCoins.toLocaleString('en-US')}
+                      </span>{' '}
+                      عملة
+                    </span>
+                  </motion.div>
                 )}
+
+                <div className="flex items-center gap-2">
+                  {vipQueueCount > 0 && (
+                    <span className="rounded-xl border border-amber-300/40 bg-[#131029]/95 px-3 py-2 text-xs font-semibold text-amber-200 backdrop-blur-md shadow-lg">
+                      <span className="font-mono-num">+{vipQueueCount}</span> في الطابور
+                    </span>
+                  )}
+                  {onSkipVip && (
+                    <button
+                      type="button"
+                      onClick={onSkipVip}
+                      data-testid="skip-vip-gift-btn"
+                      aria-label="تخطي العرض السينمائي"
+                      className="pointer-events-auto inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-200/20 bg-[#161230]/92 px-3.5 py-1.5 text-xs font-medium text-slate-100 shadow-lg backdrop-blur-md hover:bg-[#211C42]"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>تخطي العرض</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </motion.div>
           )}

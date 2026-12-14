@@ -419,10 +419,24 @@ export function ProfileView({
                   key={gift.id}
                   type="button"
                   onClick={() => onPreviewGift(gift)}
-                  className="flex flex-col items-center justify-between rounded-2xl border border-white/10 bg-white/[0.03] px-1.5 py-2.5 text-center hover:border-amber-300/40 hover:bg-white/[0.06]"
+                  className={`flex flex-col items-center justify-between overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03] text-center hover:border-amber-300/40 hover:bg-white/[0.06] ${
+                    gift.imageUrl ? 'p-0 pb-2' : 'px-1.5 py-2.5'
+                  }`}
                 >
-                  <GiftSvg giftId={gift.id} imageUrl={gift.imageUrl} alt={gift.name} className="h-9 w-9" />
-                  <span className="mt-1.5 w-full truncate text-[10px] font-semibold text-white">
+                  {gift.imageUrl ? (
+                    <div className="h-14 w-full overflow-hidden bg-black/25">
+                      <GiftSvg
+                        giftId={gift.id}
+                        imageUrl={gift.imageUrl}
+                        alt={gift.name}
+                        fillMode="cover"
+                        className="h-full w-full"
+                      />
+                    </div>
+                  ) : (
+                    <GiftSvg giftId={gift.id} imageUrl={gift.imageUrl} alt={gift.name} className="h-11 w-11" />
+                  )}
+                  <span className="mt-1.5 w-full truncate px-1 text-[10px] font-semibold text-white">
                     {gift.name}
                   </span>
                   <span className="mt-0.5 font-mono-num text-[10px] font-bold text-amber-300">

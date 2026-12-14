@@ -151,7 +151,8 @@ export interface RoomMessage {
   senderAvatar?: string;
   isPrimaryOwner?: boolean;
   text: string;
-  type: 'chat' | 'gift' | 'system' | 'join' | 'leave' | 'announcement';
+  type: 'chat' | 'image' | 'gift' | 'system' | 'join' | 'leave' | 'announcement';
+  imageUrl?: string;
   giftId?: string;
   giftName?: string;
   giftCoins?: number;

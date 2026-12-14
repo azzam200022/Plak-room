@@ -381,35 +381,68 @@ export async function fetchFirestoreRooms(): Promise<VoiceRoom[]> {
   }
 }
 
+const VALID_GIFT_TIERS = new Set<GiftItem['tier']>([
+  'classic',
+  'featured',
+  'royal',
+  'medium',
+  'gold',
+  'diamond',
+  'luxury',
+  'signature',
+  '3d',
+  'vip',
+]);
+const VALID_MOTION_TYPES = new Set<NonNullable<GiftItem['motionType']>>([
+  'float_ribbon',
+  'orbit_pulse',
+  'soar_arc',
+  'royal_descend',
+]);
+const VALID_SOUND_EFFECTS = new Set<NonNullable<GiftItem['soundEffect']>>([
+  'soft_chime',
+  'oud_pluck',
+  'sparkle_fanfare',
+  'royal_horn',
+  'engine_whoosh',
+]);
+
 export async function upsertFirestoreGift(gift: GiftItem): Promise<void> {
   const giftId = sanitizeId(gift.id);
   const path = `giftCatalog/${giftId}`;
   try {
     const giftRef = doc(db, 'giftCatalog', giftId);
     const snap = await getDoc(giftRef);
+    const rawAccent = (gift.accentHex || '').trim().slice(0, 16);
+    const accentHex = rawAccent.length >= 4 ? rawAccent : '#F59E0B';
+    const safeTier: GiftItem['tier'] = VALID_GIFT_TIERS.has(gift.tier) ? gift.tier : 'classic';
     const payload: Record<string, unknown> = {
       id: giftId,
       name: (gift.name || 'هدية').trim().slice(0, 60) || 'هدية',
       subtitle: (gift.subtitle || 'هدية مضافة من الإدارة').trim().slice(0, 120),
       price: Math.min(10000000, Math.max(1, Math.floor(Number(gift.price || 1)))),
-      tier: gift.tier || 'classic',
-      accentHex: (gift.accentHex || '#F59E0B').slice(0, 16),
+      tier: safeTier,
+      accentHex,
       displayMode: gift.displayMode === 'cinematic_vip' ? 'cinematic_vip' : 'combo_banner',
-      imageUrl: (gift.imageUrl || '').slice(0, 600),
-      videoUrl: (gift.videoUrl || '').slice(0, 600),
+      imageUrl: (gift.imageUrl || '').trim().slice(0, 600),
+      videoUrl: (gift.videoUrl || '').trim().slice(0, 600),
       enabled: gift.enabled !== false,
       isCustom: giftId.startsWith('gift_custom_'),
       updatedAt: serverTimestamp(),
     };
-    if (gift.motionType) payload.motionType = gift.motionType;
-    if (typeof gift.durationMs === 'number') {
+    if (gift.motionType && VALID_MOTION_TYPES.has(gift.motionType)) {
+      payload.motionType = gift.motionType;
+    }
+    if (typeof gift.durationMs === 'number' && Number.isFinite(gift.durationMs)) {
       payload.durationMs = Math.min(60000, Math.max(500, Math.floor(gift.durationMs)));
     }
-    if (gift.soundEffect) payload.soundEffect = gift.soundEffect;
-    if (typeof gift.soundPeakDelayMs === 'number') {
+    if (gift.soundEffect && VALID_SOUND_EFFECTS.has(gift.soundEffect)) {
+      payload.soundEffect = gift.soundEffect;
+    }
+    if (typeof gift.soundPeakDelayMs === 'number' && Number.isFinite(gift.soundPeakDelayMs)) {
       payload.soundPeakDelayMs = Math.min(10000, Math.max(0, Math.floor(gift.soundPeakDelayMs)));
     }
-    if (typeof gift.priority === 'number') {
+    if (typeof gift.priority === 'number' && Number.isFinite(gift.priority)) {
       payload.priority = Math.min(1000, Math.max(0, Math.floor(gift.priority)));
     }
 
@@ -475,6 +508,7 @@ export async function uploadGiftMediaToFirestore(
 ): Promise<void> {
   const meta = extractMediaMetaFromUrl(url);
   if (!meta) return;
+  if (bytes.byteLength < 1 || bytes.byteLength > 27_262_976) return;
   const mediaId = sanitizeId(giftUploadUrlToMediaId(url));
   const path = `giftMedia/${mediaId}`;
 
@@ -724,6 +758,7 @@ export async function postFirestoreRoomMessage(msg: RoomMessage): Promise<void> 
       senderName: msg.senderName.slice(0, 50),
       text: msg.text.slice(0, 400),
       type: msg.type,
+      ...(msg.imageUrl ? { imageUrl: msg.imageUrl.slice(0, 600) } : {}),
       ...(msg.giftId ? { giftId: msg.giftId.slice(0, 40) } : {}),
       ...(typeof msg.giftCoins === 'number' ? { giftCoins: msg.giftCoins } : {}),
       createdAt: serverTimestamp(),

@@ -87,6 +87,25 @@ test('buildReplyTarget formats both chat and gift messages concisely', () => {
   const giftReply = buildReplyTarget(giftMsg);
   assert.equal(giftReply.text, 'هدية وردة ×3 إلى طارق المنصور');
   assert.equal(giftReply.type, 'gift');
+
+  const imgOnlyMsg: RoomMessage = {
+    id: 'm_img_1',
+    roomId: 'room_1',
+    senderId: 'u_2',
+    senderName: 'سارة',
+    text: 'صورة',
+    type: 'image',
+    imageUrl: '/uploads/chat/chat_123_abcd.png',
+    createdAt: 2500,
+  };
+  assert.equal(buildReplyTarget(imgOnlyMsg).text, '📷 صورة');
+
+  const imgCaptionedMsg: RoomMessage = {
+    ...imgOnlyMsg,
+    id: 'm_img_2',
+    text: 'منظر الغروب الآن',
+  };
+  assert.equal(buildReplyTarget(imgCaptionedMsg).text, '📷 صورة: منظر الغروب الآن');
 });
 
 test('sanitizeReplyTarget rejects invalid payloads and enforces safe caps', () => {

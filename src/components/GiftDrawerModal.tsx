@@ -458,7 +458,9 @@ export function GiftDrawerModal({
                         setErrorMsg('');
                         setComboBurstCount(0);
                       }}
-                      className={`group relative flex h-[96px] flex-col items-center justify-between overflow-hidden rounded-2xl border px-1.5 py-2 text-center transition-all ${
+                      className={`group relative flex h-[112px] flex-col items-center justify-between overflow-hidden rounded-2xl border text-center transition-all ${
+                        gift.imageUrl ? 'p-0 pb-1.5' : 'px-1 py-1.5'
+                      } ${
                         active
                           ? 'border-amber-400/90 bg-gradient-to-b from-amber-500/22 via-violet-500/18 to-[#160D2E] shadow-[0_0_16px_rgba(245,158,11,0.34)]'
                           : 'border-purple-300/15 bg-white/[0.04] hover:border-purple-300/35 hover:bg-white/[0.08]'
@@ -466,32 +468,44 @@ export function GiftDrawerModal({
                     >
                       <span
                         aria-hidden="true"
-                        className="pointer-events-none absolute top-2 h-11 w-11 rounded-full blur-md opacity-35 transition-opacity group-hover:opacity-60"
+                        className="pointer-events-none absolute top-2 h-12 w-12 rounded-full blur-md opacity-35 transition-opacity group-hover:opacity-60"
                         style={{ backgroundColor: gift.accentHex }}
                       />
                       {gift.videoUrl && (
                         <span
                           title="تتضمن فيديو احتفالي"
-                          className="absolute top-1.5 left-1.5 z-10 flex h-4 w-4 items-center justify-center rounded-full bg-amber-400/25 text-amber-300"
+                          className="absolute top-1.5 left-1.5 z-20 flex h-4 w-4 items-center justify-center rounded-full bg-black/55 text-amber-300 backdrop-blur-sm"
                         >
                           <Film className="h-2.5 w-2.5" aria-hidden="true" />
                         </span>
                       )}
-                      <GiftSvg
-                        giftId={gift.id}
-                        imageUrl={gift.imageUrl}
-                        alt={gift.name}
-                        className={`relative z-10 shrink-0 drop-shadow-[0_6px_12px_rgba(0,0,0,0.45)] transition-transform duration-150 group-hover:scale-110 ${
-                          gift.imageUrl ? 'h-[52px] w-full max-w-[78px]' : 'h-[52px] w-[52px]'
-                        }`}
-                      />
-                      <span className="relative z-10 w-full truncate text-[10.5px] font-bold leading-tight text-slate-100">
-                        {gift.name}
-                      </span>
-                      <span className="relative z-10 inline-flex items-center gap-0.5 font-mono-num text-[10px] font-extrabold leading-none text-amber-300 tabular-nums">
-                        <Coins className="h-2.5 w-2.5 text-amber-400" aria-hidden="true" />
-                        {gift.price.toLocaleString('en-US')}
-                      </span>
+                      {gift.imageUrl ? (
+                        <div className="relative z-10 h-[72px] w-full shrink-0 overflow-hidden bg-black/25">
+                          <GiftSvg
+                            giftId={gift.id}
+                            imageUrl={gift.imageUrl}
+                            alt={gift.name}
+                            fillMode="cover"
+                            className="h-full w-full transition-transform duration-200 group-hover:scale-105"
+                          />
+                        </div>
+                      ) : (
+                        <GiftSvg
+                          giftId={gift.id}
+                          imageUrl={gift.imageUrl}
+                          alt={gift.name}
+                          className="relative z-10 h-[64px] w-[64px] shrink-0 drop-shadow-[0_6px_12px_rgba(0,0,0,0.45)] transition-transform duration-150 group-hover:scale-110"
+                        />
+                      )}
+                      <div className={`relative z-10 flex w-full flex-col items-center ${gift.imageUrl ? 'px-1.5 pt-0.5' : ''}`}>
+                        <span className="w-full truncate text-[10.5px] font-bold leading-tight text-slate-100">
+                          {gift.name}
+                        </span>
+                        <span className="mt-0.5 inline-flex items-center gap-0.5 font-mono-num text-[10px] font-extrabold leading-none text-amber-300 tabular-nums">
+                          <Coins className="h-2.5 w-2.5 text-amber-400" aria-hidden="true" />
+                          {gift.price.toLocaleString('en-US')}
+                        </span>
+                      </div>
                     </button>
                   );
                 })}

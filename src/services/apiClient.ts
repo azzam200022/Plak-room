@@ -378,6 +378,27 @@ export async function uploadAdminMediaApi(
   return { ok: true, url: data.url };
 }
 
+export async function uploadUserImageApi(
+  uid: string,
+  file: File,
+  kind: 'room' | 'chat'
+): Promise<{ ok: true; url: string }> {
+  const res = await fetch('/api/uploads/image', {
+    method: 'POST',
+    headers: {
+      'Content-Type': file.type || 'application/octet-stream',
+      'x-sawtna-uid': uid,
+      'x-upload-kind': kind,
+    },
+    body: file,
+  });
+  const data = (await res.json()) as { ok?: boolean; url?: string; error?: string };
+  if (!res.ok || data.ok === false || !data.url) {
+    throw new Error(data.error || 'تعذر رفع الصورة إلى الخادم.');
+  }
+  return { ok: true, url: data.url };
+}
+
 export function hydratePersistenceApi(
   uid: string,
   payload: {
